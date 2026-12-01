@@ -34,3 +34,5 @@ docker image prune -f
 
 echo "==> Deploy complete. Recent backend logs:"
 docker compose "${COMPOSE_FILES[@]}" logs --tail=30 backend
+
+# redeploy trigger: 2026-12-01T05:32:35Z
