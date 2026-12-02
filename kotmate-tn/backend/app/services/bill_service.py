@@ -858,8 +858,119 @@ async def search_bills(session: AsyncSession, tenant_id: uuid.UUID, params: Bill
         query = query.where(Bill.section_id == params.section_id)
     if params.pos_user_id:
         query = query.where(Bill.pos_user_id == params.pos_user_id)
-    rows = await session.execute(query.order_by(Bill.created_at.desc()))
+    # Hard ceiling regardless of filters (perf fix, 2026-12) — an unfiltered or
+    # overly-broad search no longer scans/returns a tenant's entire bill history; the
+    # frontend's own default filter (last 7 days) keeps a normal search well under
+    # this anyway, this is just the floor that can never be exceeded.
+    rows = await session.execute(query.order_by(Bill.created_at.desc()).limit(500))
     return list(rows.scalars().all())
+
+
+async def build_bill_responses(session: AsyncSession, bills: list[Bill]) -> list[BillResponse]:
+    """Batched counterpart to `build_bill_response` for a list endpoint — one query per
+    referenced lookup table for the whole list, instead of section/table/waiter/user/
+    bill_items/payments each being re-queried per bill (perf fix, 2026-12 — Bill History's
+    unfiltered default search issues roughly 6 queries per bill it returns). Every bill
+    here gets `printed=False`, `print_job=None`, `print_error=None` — the same defaults
+    `build_bill_response` uses unless told otherwise, which only a just-finalized/reprinted
+    single bill ever needs.
+    """
+    if not bills:
+        return []
+    bill_ids = [b.id for b in bills]
+    section_ids = {b.section_id for b in bills}
+    table_ids = {b.table_id for b in bills if b.table_id}
+    waiter_ids = {b.waiter_id for b in bills if b.waiter_id}
+    pos_user_ids = {b.pos_user_id for b in bills}
+
+    section_rows = await session.execute(select(SeatingSection).where(SeatingSection.id.in_(section_ids)))
+    sections = {s.id: s for s in section_rows.scalars()}
+    tables = (
+        {t.id: t for t in (await session.execute(select(Table).where(Table.id.in_(table_ids)))).scalars()}
+        if table_ids
+        else {}
+    )
+    waiters = (
+        {w.id: w for w in (await session.execute(select(Waiter).where(Waiter.id.in_(waiter_ids)))).scalars()}
+        if waiter_ids
+        else {}
+    )
+    pos_users = {
+        u.id: u for u in (await session.execute(select(User).where(User.id.in_(pos_user_ids)))).scalars()
+    }
+
+    bill_items_by_bill: dict[uuid.UUID, list[BillItem]] = {bid: [] for bid in bill_ids}
+    for bi in (await session.execute(select(BillItem).where(BillItem.bill_id.in_(bill_ids)))).scalars():
+        bill_items_by_bill[bi.bill_id].append(bi)
+    payments_by_bill: dict[uuid.UUID, list[Payment]] = {bid: [] for bid in bill_ids}
+    for p in (await session.execute(select(Payment).where(Payment.bill_id.in_(bill_ids)))).scalars():
+        payments_by_bill[p.bill_id].append(p)
+
+    responses = []
+    for bill in bills:
+        section = sections[bill.section_id]
+        table = tables.get(bill.table_id) if bill.table_id else None
+        waiter = waiters.get(bill.waiter_id) if bill.waiter_id else None
+        pos_user = pos_users[bill.pos_user_id]
+        consolidated_items = _consolidate_bill_lines(
+            [
+                (bi.item_id, bi.name_en_snapshot, bi.name_ta_snapshot,
+                 float(bi.unit_price), bi.quantity, float(bi.line_total), bi.id)
+                for bi in bill_items_by_bill.get(bill.id, [])
+            ]
+        )
+        responses.append(
+            BillResponse(
+                id=bill.id,
+                bill_number=bill.bill_number,
+                order_id=bill.order_id,
+                location_id=bill.location_id,
+                table_id=bill.table_id,
+                table_number=table.table_number if table else None,
+                section_id=bill.section_id,
+                section_name_en=section.name_en,
+                waiter_id=bill.waiter_id,
+                waiter_name=waiter.name if waiter else None,
+                party_label=bill.party_label,
+                customer_name=bill.customer_name,
+                customer_phone=bill.customer_phone,
+                pos_user_id=bill.pos_user_id,
+                pos_user_login_id=pos_user.user_id,
+                status=bill.status,
+                items=[
+                    BillItemResponse(
+                        id=source_id, item_id=item_id, name_en=name_en, name_ta=name_ta,
+                        unit_price=unit_price, quantity=quantity, line_total=line_total,
+                    )
+                    for item_id, name_en, name_ta, unit_price, quantity, line_total, source_id
+                    in consolidated_items
+                ],
+                subtotal=float(bill.subtotal),
+                discount_amount=float(bill.discount_amount),
+                discount_note=bill.discount_note,
+                cgst_amount=float(bill.cgst_amount),
+                sgst_amount=float(bill.sgst_amount),
+                round_off_amount=float(bill.round_off_amount),
+                grand_total=float(bill.grand_total),
+                waiter_incentive_amount=(
+                    float(bill.waiter_incentive_amount) if bill.waiter_incentive_amount is not None else None
+                ),
+                cashier_incentive_amount=(
+                    float(bill.cashier_incentive_amount)
+                    if bill.cashier_incentive_amount is not None
+                    else None
+                ),
+                payments=[
+                    PaymentResponse(method=p.method, amount=float(p.amount))
+                    for p in payments_by_bill.get(bill.id, [])
+                ],
+                printed=False,
+                print_job=None,
+                print_error=None,
+                created_at=bill.created_at,
+            )
+        )
+    return responses
 
 
 async def build_bill_response(
@@ -871,75 +982,15 @@ async def build_bill_response(
 ) -> BillResponse:
     """Renders a persisted bill from its own stored/snapshotted fields — never
     recomputes tax/discount, so a reprint is guaranteed identical to the original
-    (CLAUDE.md Phase 09 acceptance criteria).
+    (CLAUDE.md Phase 09 acceptance criteria). A caller rendering more than one bill
+    (e.g. a list endpoint) should use `build_bill_responses` instead.
     """
-    section = (
-        await session.execute(select(SeatingSection).where(SeatingSection.id == bill.section_id))
-    ).scalar_one()
-    table = (
-        (await session.execute(select(Table).where(Table.id == bill.table_id))).scalar_one()
-        if bill.table_id
-        else None
-    )
-    waiter = (
-        (await session.execute(select(Waiter).where(Waiter.id == bill.waiter_id))).scalar_one()
-        if bill.waiter_id
-        else None
-    )
-    pos_user = (await session.execute(select(User).where(User.id == bill.pos_user_id))).scalar_one()
-    bill_items = (await session.execute(select(BillItem).where(BillItem.bill_id == bill.id))).scalars().all()
-    payments = (await session.execute(select(Payment).where(Payment.bill_id == bill.id))).scalars().all()
-    consolidated_items = _consolidate_bill_lines(
-        [
-            (bi.item_id, bi.name_en_snapshot, bi.name_ta_snapshot,
-             float(bi.unit_price), bi.quantity, float(bi.line_total), bi.id)
-            for bi in bill_items
-        ]
-    )
-
-    return BillResponse(
-        id=bill.id,
-        bill_number=bill.bill_number,
-        order_id=bill.order_id,
-        location_id=bill.location_id,
-        table_id=bill.table_id,
-        table_number=table.table_number if table else None,
-        section_id=bill.section_id,
-        section_name_en=section.name_en,
-        waiter_id=bill.waiter_id,
-        waiter_name=waiter.name if waiter else None,
-        party_label=bill.party_label,
-        customer_name=bill.customer_name,
-        customer_phone=bill.customer_phone,
-        pos_user_id=bill.pos_user_id,
-        pos_user_login_id=pos_user.user_id,
-        status=bill.status,
-        items=[
-            BillItemResponse(
-                id=source_id, item_id=item_id, name_en=name_en, name_ta=name_ta,
-                unit_price=unit_price, quantity=quantity, line_total=line_total,
-            )
-            for item_id, name_en, name_ta, unit_price, quantity, line_total, source_id in consolidated_items
-        ],
-        subtotal=float(bill.subtotal),
-        discount_amount=float(bill.discount_amount),
-        discount_note=bill.discount_note,
-        cgst_amount=float(bill.cgst_amount),
-        sgst_amount=float(bill.sgst_amount),
-        round_off_amount=float(bill.round_off_amount),
-        grand_total=float(bill.grand_total),
-        waiter_incentive_amount=(
-            float(bill.waiter_incentive_amount) if bill.waiter_incentive_amount is not None else None
-        ),
-        cashier_incentive_amount=(
-            float(bill.cashier_incentive_amount) if bill.cashier_incentive_amount is not None else None
-        ),
-        payments=[PaymentResponse(method=p.method, amount=float(p.amount)) for p in payments],
-        printed=printed,
-        print_job=print_job,
-        print_error=print_error,
-        created_at=bill.created_at,
-    )
+    response = (await build_bill_responses(session, [bill]))[0]
+    if printed or print_job is not None or print_error is not None:
+        response = response.model_copy(
+            update={"printed": printed, "print_job": print_job, "print_error": print_error}
+        )
+    return response
 
 
 async def reprint_bill(

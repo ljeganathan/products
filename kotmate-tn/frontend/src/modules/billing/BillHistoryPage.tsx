@@ -12,6 +12,22 @@ import { type BillSearchParams, listBills, reprintBill } from "@/modules/pos/bil
 const inputClass =
   "min-h-9 rounded-md border border-border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-accent";
 
+function toDateInputValue(d: Date): string {
+  // Local calendar date, not UTC — matches what a date <input> shows/accepts and
+  // avoids an off-by-one near midnight in timezones ahead of UTC (India included).
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// Bounds the first load to the last 7 days instead of a tenant's entire bill
+// history (perf fix, 2026-12) — staff widen or clear this themselves for an older
+// search; the backend also hard-caps any single search at 500 bills regardless.
+function defaultFilters(): BillSearchParams {
+  const today = new Date();
+  const weekAgo = new Date(today);
+  weekAgo.setDate(weekAgo.getDate() - 7);
+  return { date_from: toDateInputValue(weekAgo), date_to: toDateInputValue(today) };
+}
+
 export function BillHistoryPage() {
   const queryClient = useQueryClient();
   const { data: tables = [] } = useQuery({ queryKey: ["pos-tables"], queryFn: () => listTables() });
@@ -20,7 +36,7 @@ export function BillHistoryPage() {
   const { data: users = [] } = useQuery({ queryKey: ["users"], queryFn: listUsers });
   const cashiers = users.filter((u) => u.role === "pos_user" || u.role === "tenant_admin");
 
-  const [filters, setFilters] = useState<BillSearchParams>({});
+  const [filters, setFilters] = useState<BillSearchParams>(defaultFilters);
   const [reprintingId, setReprintingId] = useState<string | null>(null);
   const [printAgentWarning, setPrintAgentWarning] = useState<string | null>(null);
 
@@ -55,6 +71,15 @@ export function BillHistoryPage() {
         <h1 className="mt-1 text-xl font-bold">Bill History</h1>
         <p className="text-sm text-foreground/60">
           Search old bills by number, date, seating section, waiter, or cashier — and reprint any of them.
+          Showing the last 7 days by default —{" "}
+          <button
+            type="button"
+            onClick={() => setFilters((f) => ({ ...f, date_from: undefined, date_to: undefined }))}
+            className="font-semibold text-accent hover:underline"
+          >
+            clear the dates
+          </button>{" "}
+          to search further back (results are still capped at 500 bills).
         </p>
       </div>
 

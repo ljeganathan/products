@@ -15,6 +15,7 @@ from app.schemas.bills import (
 )
 from app.services.bill_service import (
     build_bill_response,
+    build_bill_responses,
     finalize_bill,
     get_bill_or_404,
     preview_bill,
@@ -89,7 +90,7 @@ async def list_tenant_bills(
         pos_user_id=pos_user_id,
     )
     bills = await search_bills(db, current_user.tenant_id, params)
-    return [await build_bill_response(db, bill) for bill in bills]
+    return await build_bill_responses(db, bills)
 
 
 @router.get("/{bill_id}", response_model=BillResponse)

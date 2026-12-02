@@ -194,51 +194,93 @@ def _incentive_amount(rate: float | None, subtotal: float) -> float | None:
     return round(float(rate) * subtotal / 100, 2)
 
 
-async def _build_response(
-    session: AsyncSession, order: Order, lines: list[_LineData]
-) -> OrderResponse:
-    section = (
-        await session.execute(select(SeatingSection).where(SeatingSection.id == order.section_id))
-    ).scalar_one()
-    table = (
-        (await session.execute(select(Table).where(Table.id == order.table_id))).scalar_one()
-        if order.table_id
-        else None
+async def _build_responses(
+    session: AsyncSession, orders: list[Order], lines_by_order: dict[uuid.UUID, list[_LineData]]
+) -> list[OrderResponse]:
+    """Batched: one query per referenced lookup table for the whole list, instead of
+    section/table/waiter/user each being re-queried per order (perf fix, 2026-12 —
+    `GET /api/v1/orders` was issuing 4+ queries per order it returned).
+    """
+    if not orders:
+        return []
+    section_ids = {o.section_id for o in orders}
+    table_ids = {o.table_id for o in orders if o.table_id}
+    waiter_ids = {o.waiter_id for o in orders if o.waiter_id}
+    pos_user_ids = {o.pos_user_id for o in orders}
+
+    section_rows = await session.execute(select(SeatingSection).where(SeatingSection.id.in_(section_ids)))
+    sections = {s.id: s for s in section_rows.scalars()}
+    tables = (
+        {
+            t.id: t
+            for t in (await session.execute(select(Table).where(Table.id.in_(table_ids)))).scalars()
+        }
+        if table_ids
+        else {}
     )
-    waiter = (
-        (await session.execute(select(Waiter).where(Waiter.id == order.waiter_id))).scalar_one()
-        if order.waiter_id
-        else None
+    waiters = (
+        {
+            w.id: w
+            for w in (await session.execute(select(Waiter).where(Waiter.id.in_(waiter_ids)))).scalars()
+        }
+        if waiter_ids
+        else {}
     )
-    pos_user = (await session.execute(select(User).where(User.id == order.pos_user_id))).scalar_one()
+    pos_users = {
+        u.id: u
+        for u in (await session.execute(select(User).where(User.id.in_(pos_user_ids)))).scalars()
+    }
 
-    subtotal = round(sum(line.unit_price * line.quantity for line in lines), 2)
+    responses = []
+    for order in orders:
+        lines = lines_by_order.get(order.id, [])
+        section = sections[order.section_id]
+        table = tables.get(order.table_id) if order.table_id else None
+        waiter = waiters.get(order.waiter_id) if order.waiter_id else None
+        pos_user = pos_users[order.pos_user_id]
+        subtotal = round(sum(line.unit_price * line.quantity for line in lines), 2)
+        responses.append(
+            OrderResponse(
+                id=order.id,
+                location_id=order.location_id,
+                section_id=order.section_id,
+                section_name_en=section.name_en,
+                section_is_seating=section.is_seating,
+                table_id=order.table_id,
+                table_number=table.table_number if table else None,
+                waiter_id=order.waiter_id,
+                waiter_name=waiter.name if waiter else None,
+                pos_user_id=order.pos_user_id,
+                pos_user_login_id=pos_user.user_id,
+                status=order.status,
+                hold_label=order.hold_label,
+                party_label=order.party_label,
+                items=[_line_response(line) for line in lines],
+                subtotal=subtotal,
+                waiter_incentive_amount=_incentive_amount(
+                    waiter.incentive_rate if waiter else None, subtotal
+                ),
+                cashier_incentive_amount=_incentive_amount(pos_user.incentive_rate, subtotal),
+                created_at=order.created_at,
+                source=order.source,
+            )
+        )
+    return responses
 
-    return OrderResponse(
-        id=order.id,
-        location_id=order.location_id,
-        section_id=order.section_id,
-        section_name_en=section.name_en,
-        section_is_seating=section.is_seating,
-        table_id=order.table_id,
-        table_number=table.table_number if table else None,
-        waiter_id=order.waiter_id,
-        waiter_name=waiter.name if waiter else None,
-        pos_user_id=order.pos_user_id,
-        pos_user_login_id=pos_user.user_id,
-        status=order.status,
-        hold_label=order.hold_label,
-        party_label=order.party_label,
-        items=[_line_response(line) for line in lines],
-        subtotal=subtotal,
-        waiter_incentive_amount=_incentive_amount(waiter.incentive_rate if waiter else None, subtotal),
-        cashier_incentive_amount=_incentive_amount(pos_user.incentive_rate, subtotal),
-        created_at=order.created_at,
-        source=order.source,
-    )
+
+async def _build_response(session: AsyncSession, order: Order, lines: list[_LineData]) -> OrderResponse:
+    return (await _build_responses(session, [order], {order.id: lines}))[0]
 
 
-async def _load_lines(session: AsyncSession, order: Order) -> list[_LineData]:
+async def _load_lines_for_orders(
+    session: AsyncSession, orders: list[Order]
+) -> dict[uuid.UUID, list[_LineData]]:
+    """Batched: one query for every order's lines plus one for every referenced item,
+    instead of a per-order-item `Item` lookup (perf fix, 2026-12).
+    """
+    if not orders:
+        return {}
+    order_ids = [o.id for o in orders]
     # Ordered explicitly — an UPDATE (e.g. a quantity change) gives a row a new physical
     # tuple version, so an unordered scan of this table can silently return a different
     # row order after any edit, making cart lines appear to reshuffle on screen even
@@ -249,16 +291,20 @@ async def _load_lines(session: AsyncSession, order: Order) -> list[_LineData]:
     order_items = (
         await session.execute(
             select(OrderItem)
-            .where(OrderItem.order_id == order.id)
-            .order_by(OrderItem.line_no, OrderItem.created_at, OrderItem.id)
+            .where(OrderItem.order_id.in_(order_ids))
+            .order_by(OrderItem.order_id, OrderItem.line_no, OrderItem.created_at, OrderItem.id)
         )
     ).scalars().all()
-    lines = []
+    item_ids = {oi.item_id for oi in order_items}
+    items_by_id: dict[uuid.UUID, Item] = {}
+    if item_ids:
+        item_rows = await session.execute(select(Item).where(Item.id.in_(item_ids)))
+        items_by_id = {item.id: item for item in item_rows.scalars()}
+    lines_by_order: dict[uuid.UUID, list[_LineData]] = {order_id: [] for order_id in order_ids}
     for oi in order_items:
-        item = (await session.execute(select(Item).where(Item.id == oi.item_id))).scalar_one()
-        lines.append(
+        lines_by_order[oi.order_id].append(
             _LineData(
-                item=item,
+                item=items_by_id[oi.item_id],
                 unit_price=float(oi.unit_price),
                 quantity=oi.quantity,
                 notes=oi.notes,
@@ -266,7 +312,11 @@ async def _load_lines(session: AsyncSession, order: Order) -> list[_LineData]:
                 existing_id=oi.id,
             )
         )
-    return lines
+    return lines_by_order
+
+
+async def _load_lines(session: AsyncSession, order: Order) -> list[_LineData]:
+    return (await _load_lines_for_orders(session, [order])).get(order.id, [])
 
 
 async def create_order(
@@ -488,13 +538,21 @@ async def apply_line_changes(
     await session.flush()
 
 
-async def build_order_response(session: AsyncSession, order: Order) -> OrderResponse:
-    """Public entry point for rendering a persisted order — loads its current lines and
-    builds the full response in one call, for routes that just need "the order as it
-    is right now" (create/get/list/apply-update).
+async def build_order_responses(session: AsyncSession, orders: list[Order]) -> list[OrderResponse]:
+    """Batched counterpart to `build_order_response` for an actual list endpoint — one
+    set of queries for every order instead of one set per order (perf fix, 2026-12).
     """
-    lines = await _load_lines(session, order)
-    return await _build_response(session, order, lines)
+    lines_by_order = await _load_lines_for_orders(session, orders)
+    return await _build_responses(session, orders, lines_by_order)
+
+
+async def build_order_response(session: AsyncSession, order: Order) -> OrderResponse:
+    """Public entry point for rendering a single persisted order — loads its current
+    lines and builds the full response in one call, for routes that just need "the
+    order as it is right now" (create/get/apply-update). A caller rendering more than
+    one order (e.g. a list endpoint) should use `build_order_responses` instead.
+    """
+    return (await build_order_responses(session, [order]))[0]
 
 
 async def _resolve_target_section_and_table(

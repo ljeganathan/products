@@ -524,6 +524,50 @@ async def test_two_parties_at_same_table_get_independent_orders(client: AsyncCli
     assert table_after["status"] == "occupied"
 
 
+async def test_emptied_cart_frees_the_table(client: AsyncClient, tenant_admin: dict):
+    """Production feedback: clearing every item out of a cart (Clear button, or the
+    last line's quantity dropped to 0) left the order "open" with zero order_items,
+    and the table stayed badged occupied forever even though there was nothing in
+    it. An open order with no items shouldn't count as occupying its table, on
+    `GET /api/v1/tables` and on every POS table-picker badge that reads the same
+    open-orders list (table_service.compute_occupied_table_ids).
+    """
+    headers = tenant_admin["headers"]
+    location_id = await _default_location_id(client, headers)
+    section_id = await _section_id(client, headers, "AC")
+    table = await _create_table(client, headers, location_id, section_id, table_number="T6")
+    category = await _create_category(client, headers)
+    item = await _create_item(client, headers, category["id"], price=100)
+
+    order = (
+        await client.post(
+            "/api/v1/orders",
+            json={
+                "location_id": location_id,
+                "section_id": section_id,
+                "table_id": table["id"],
+                "items": [{"item_id": item["id"], "quantity": 1}],
+            },
+            headers=headers,
+        )
+    ).json()
+
+    occupied = next(
+        t for t in (await client.get("/api/v1/tables", headers=headers)).json() if t["id"] == table["id"]
+    )
+    assert occupied["status"] == "occupied"
+
+    cleared = (
+        await client.patch(f"/api/v1/orders/{order['id']}", json={"items": []}, headers=headers)
+    ).json()
+    assert cleared["items"] == []
+
+    freed = next(
+        t for t in (await client.get("/api/v1/tables", headers=headers)).json() if t["id"] == table["id"]
+    )
+    assert freed["status"] == "free"
+
+
 async def test_duplicate_party_label_at_same_table_rejected(client: AsyncClient, tenant_admin: dict):
     headers = tenant_admin["headers"]
     location_id = await _default_location_id(client, headers)

@@ -1,10 +1,10 @@
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Order, SeatingSection, Table, TenantLocation
+from app.models import Order, OrderItem, SeatingSection, Table, TenantLocation
 from app.schemas.tables import TableCreateRequest, TableUpdateRequest
 
 
@@ -56,12 +56,23 @@ async def compute_occupied_table_ids(
     forever) — the real signal is "does this table have an open order right now",
     computed here rather than stored, so it can't drift out of sync with `orders`
     (Phase 19 — a table can now hold more than one open order/party, POS-22).
+
+    An open order with zero order_items (every line removed via Clear/quantity-to-0,
+    nothing ever sent to the kitchen) is excluded — otherwise a table stays badged
+    "occupied" forever after a cashier empties a cart, with nothing actually in it
+    (production feedback).
     """
     if not table_ids:
         return set()
+    has_items = exists().where(OrderItem.order_id == Order.id)
     rows = await session.execute(
         select(Order.table_id)
-        .where(Order.tenant_id == tenant_id, Order.status == "open", Order.table_id.in_(table_ids))
+        .where(
+            Order.tenant_id == tenant_id,
+            Order.status == "open",
+            Order.table_id.in_(table_ids),
+            has_items,
+        )
         .distinct()
     )
     return set(rows.scalars().all())

@@ -91,7 +91,15 @@ function TablePickerModal({
               </p>
               <div className="grid grid-cols-4 gap-2">
                 {sectionTables.map((table) => {
-                  const occupiedCount = openOrders.filter((o) => o.table_id === table.id).length;
+                  // An order with zero items (every line removed via Clear/quantity-to-0,
+                  // nothing ever sent to the kitchen) still persists as "open" server-side,
+                  // but there's nothing in it worth calling the table "occupied" over —
+                  // excluding it here is what actually frees the table back up on screen
+                  // (production feedback: table stayed badged occupied after the cart was
+                  // cleared).
+                  const occupiedCount = openOrders.filter(
+                    (o) => o.table_id === table.id && o.items.length > 0,
+                  ).length;
                   return (
                     <button
                       key={table.id}

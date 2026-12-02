@@ -84,7 +84,16 @@ export function OrderTypeScreen({
                     </p>
                     <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2.5">
                       {sectionTables.map((table) => {
-                        const occupiedCount = openOrders.filter((o) => o.table_id === table.id).length;
+                        // An order with zero items (every line removed via the cart's
+                        // own Clear/quantity-to-0 action, with nothing ever sent to the
+                        // kitchen) still persists as "open" server-side, but there's
+                        // nothing in it worth calling the table "occupied" over —
+                        // excluding it here is what actually frees the table back up on
+                        // screen (production feedback: table stayed badged "1" forever
+                        // after the cart was cleared).
+                        const occupiedCount = openOrders.filter(
+                          (o) => o.table_id === table.id && o.items.length > 0,
+                        ).length;
                         return (
                           <button
                             key={table.id}

@@ -16,6 +16,7 @@ from app.services.kot_service import build_kot_ticket_broadcast
 from app.services.order_service import (
     apply_order_update,
     build_order_response,
+    build_order_responses,
     create_order,
     get_order_or_404,
     list_orders,
@@ -95,7 +96,7 @@ async def list_tenant_orders(
     db: AsyncSession = Depends(get_db),
 ) -> list[OrderResponse]:
     orders = await list_orders(db, current_user.tenant_id, status, location_id, table_id)
-    return [await build_order_response(db, order) for order in orders]
+    return await build_order_responses(db, orders)
 
 
 @router.get("/{order_id}", response_model=OrderResponse)
