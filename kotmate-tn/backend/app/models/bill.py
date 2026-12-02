@@ -67,6 +67,10 @@ class Bill(UUIDPKMixin, TimestampMixin, Base):
     __table_args__ = (
         tenant_composite_index("bills"),
         Index("uq_bills_tenant_id_bill_number", "tenant_id", "bill_number", unique=True),
+        # Added by the perf_top_sellers_index migration (item_service.list_top_sellers'
+        # `Bill.created_at >= cutoff` filter) — declared here too so this model reflects
+        # the DB and autogenerate never proposes dropping it.
+        Index("ix_bills_tenant_id_created_at", "tenant_id", "created_at"),
         CheckConstraint(
             f"status IN ({', '.join(repr(s) for s in BILL_STATUSES)})", name="ck_bills_status_valid"
         ),
@@ -89,7 +93,12 @@ class BillItem(UUIDPKMixin, TimestampMixin, Base):
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     line_total: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
 
-    __table_args__ = (tenant_composite_index("bill_items"),)
+    __table_args__ = (
+        tenant_composite_index("bill_items"),
+        # Every bill's item list is looked up by bill_id alone (perf fix, 2026-12 — see
+        # order_items.order_id's index for the same reasoning).
+        Index("ix_bill_items_bill_id", "bill_id"),
+    )
 
 
 class BillDiscount(UUIDPKMixin, TimestampMixin, Base):
@@ -135,6 +144,8 @@ class Payment(UUIDPKMixin, TimestampMixin, Base):
 
     __table_args__ = (
         tenant_composite_index("payments"),
+        # Every bill's payment lines are looked up by bill_id alone (perf fix, 2026-12).
+        Index("ix_payments_bill_id", "bill_id"),
         CheckConstraint(
             f"method IN ({', '.join(repr(m) for m in PAYMENT_METHODS)})", name="ck_payments_method_valid"
         ),

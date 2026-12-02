@@ -61,12 +61,19 @@ class KotSendResult:
 
 
 async def _next_ticket_number(session: AsyncSession, tenant_id: uuid.UUID) -> str:
-    count = (
+    """Atomically reserves the next number from `tenants.next_ticket_number` instead
+    of `COUNT(*) FROM kot_tickets` (perf fix, 2026-12 — see `_next_bill_number`'s twin
+    implementation in bill_service.py for the full reasoning).
+    """
+    reserved = (
         await session.execute(
-            select(func.count()).select_from(KotTicket).where(KotTicket.tenant_id == tenant_id)
+            update(Tenant)
+            .where(Tenant.id == tenant_id)
+            .values(next_ticket_number=Tenant.next_ticket_number + 1)
+            .returning(Tenant.next_ticket_number)
         )
     ).scalar_one()
-    return f"T{count + 1}"
+    return f"T{reserved - 1}"
 
 
 async def _load_section_and_table(

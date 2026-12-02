@@ -95,5 +95,9 @@ class OrderItem(UUIDPKMixin, TimestampMixin, Base):
 
     __table_args__ = (
         tenant_composite_index("order_items"),
+        # Every line lookup filters by order_id alone (RLS already scopes the parent
+        # order to the right tenant) — without this, it's an unindexed scan that gets
+        # slower as the table grows (perf fix, 2026-12).
+        Index("ix_order_items_order_id", "order_id"),
         CheckConstraint("quantity > 0", name="ck_order_items_quantity_positive"),
     )

@@ -32,6 +32,9 @@ class KotTicket(UUIDPKMixin, TimestampMixin, Base):
     __table_args__ = (
         tenant_composite_index("kot_tickets"),
         Index("uq_kot_tickets_tenant_id_ticket_number", "tenant_id", "ticket_number", unique=True),
+        # list_active_tickets and every ticket-vs-order lookup filters by order_id alone
+        # (perf fix, 2026-12).
+        Index("ix_kot_tickets_order_id", "order_id"),
         CheckConstraint(
             f"status IN ({', '.join(repr(s) for s in KOT_TICKET_STATUSES)})",
             name="ck_kot_tickets_status_valid",
@@ -55,4 +58,8 @@ class KotTicketItem(UUIDPKMixin, TimestampMixin, Base):
     )
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
 
-    __table_args__ = (tenant_composite_index("kot_ticket_items"),)
+    __table_args__ = (
+        tenant_composite_index("kot_ticket_items"),
+        # Every ticket's item list is looked up by kot_ticket_id alone (perf fix, 2026-12).
+        Index("ix_kot_ticket_items_kot_ticket_id", "kot_ticket_id"),
+    )

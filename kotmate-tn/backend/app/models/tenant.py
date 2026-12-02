@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Boolean, CheckConstraint, String
+from sqlalchemy import Boolean, CheckConstraint, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.constants import INDIAN_STATES
@@ -85,6 +85,16 @@ class Tenant(UUIDPKMixin, TimestampMixin, Base):
     # the floor. Soft-disable only — turning this off never deletes `table_qr_codes`
     # rows, same convention as every other tenant preference toggle here.
     qr_self_order_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Maintained counters for bill/KOT ticket numbering (perf fix, 2026-12) — replaces
+    # `SELECT count(*) FROM bills/kot_tickets WHERE tenant_id=...` on every single bill
+    # finalize/KOT send, a cost that got a little worse every day as lifetime history
+    # grew. Each is "the number to use for the next bill/ticket"; bill_service/
+    # kot_service reserve one atomically via `UPDATE ... SET next_bill_number =
+    # next_bill_number + 1 RETURNING ...`, which also closes a latent race the old
+    # read-then-insert approach had (two concurrent finalizes could read the same
+    # count and collide on the unique bill_number index).
+    next_bill_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    next_ticket_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
     __table_args__ = (
         CheckConstraint(_STATE_CHECK_SQL, name="ck_tenants_state_valid"),

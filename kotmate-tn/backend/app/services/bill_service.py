@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -421,10 +421,20 @@ async def _paid_online_attempt(session: AsyncSession, order_id: uuid.UUID) -> Pa
 
 
 async def _next_bill_number(session: AsyncSession, tenant_id: uuid.UUID) -> str:
-    count = (
-        await session.execute(select(func.count()).select_from(Bill).where(Bill.tenant_id == tenant_id))
+    """Atomically reserves the next number from `tenants.next_bill_number` instead of
+    `COUNT(*) FROM bills` (perf fix, 2026-12 — see that column's own comment on
+    `Tenant`). The `UPDATE`'s row lock also means two concurrent finalizes can no
+    longer land on the same number.
+    """
+    reserved = (
+        await session.execute(
+            update(Tenant)
+            .where(Tenant.id == tenant_id)
+            .values(next_bill_number=Tenant.next_bill_number + 1)
+            .returning(Tenant.next_bill_number)
+        )
     ).scalar_one()
-    return f"B{count + 1}"
+    return f"B{reserved - 1}"
 
 
 async def preview_bill(

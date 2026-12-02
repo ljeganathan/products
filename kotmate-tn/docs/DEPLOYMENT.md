@@ -238,6 +238,57 @@ $COMPOSE exec -T postgres \
 $COMPOSE start backend
 ```
 
+## 7b. Connecting a local DB client (DBeaver etc.) to the live Postgres
+
+`postgres` publishes no host port in production (`docker-compose.prod.yml`
+sets `ports: !override []`), so it's only reachable from inside the VPS's
+own Docker network — never directly from the internet, and not even from
+the VPS's own `localhost`. Reaching it from a local GUI client (e.g.
+DBeaver) means tunneling an SSH connection straight to the container's
+internal Docker IP. This needs **no changes to any compose file** and no
+container restart.
+
+1. SSH into the VPS and find the `postgres` container's current internal
+   IP:
+
+   ```bash
+   cd ~/products/kotmate-tn
+   docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+     $(docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.traefik.yml ps -q postgres)
+   ```
+
+   Example output: `172.16.3.2`. This address can change if the `postgres`
+   container is ever recreated (rare — a normal `scripts/deploy.sh` run
+   usually leaves it untouched unless its own image/config changed) — if an
+   existing tunnel/connection ever stops working, re-run this command and
+   re-open the tunnel with whatever IP it prints now.
+
+2. From the local machine (Windows), open an SSH tunnel in its own terminal
+   window and leave it running — this window **is** the tunnel, closing it
+   drops the connection:
+
+   ```powershell
+   ssh -i C:\Users\LENOVO\.ssh\hostinger_key -L 5555:172.16.3.2:5432 root@187.127.129.35
+   ```
+
+3. Connect with a plain Postgres/JDBC connection pointed at the local end of
+   the tunnel — no SSH tab/tunnel config needed in the DB client itself,
+   since the tunnel is already open as a separate SSH session:
+
+   ```
+   jdbc:postgresql://localhost:5555/kotmate
+   ```
+
+   Username/password are the VPS's `POSTGRES_USER`/`POSTGRES_PASSWORD` (from
+   `.env` on the VPS — `cat .env | grep -E '^(POSTGRES_USER|POSTGRES_PASSWORD|POSTGRES_DB)='`,
+   never commit or paste these anywhere).
+
+A `-L 5555:localhost:5432` forward (forwarding to the VPS's *own* loopback
+instead of the container's IP) will fail with "Connection refused" — nothing
+listens on the VPS's own `127.0.0.1:5432` since Postgres's port is never
+published to the host at all, only reachable at its Docker-internal IP as
+above.
+
 ## 8. Final smoke test checklist (run against the live deployment)
 
 - [ ] `https://app.kotmatetn.in` loads over a valid TLS connection.
