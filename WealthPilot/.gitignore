@@ -1,0 +1,30 @@
+# Real financial statements contain PAN, mobile, e-mail and folio numbers - never commit them
+docs/*.xlsx
+docs/*.xls
+docs/*.csv
+docs/*.pdf
+*.cas.xlsx
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+secrets/
+
+# Python / Node
+__pycache__/
+.venv/
+node_modules/
+dist/
+*.pyc
+
+# Uploaded files / local DB volumes
+uploads/
+pgdata/
+
+# Database backups (contain your data)
+backups/
+
+# IDE settings and personal scratch notes
+.idea/
+docs/welthpilot_info.txt
