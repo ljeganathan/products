@@ -1,3 +1,4 @@
+from app.models.ai import AiRequest  # noqa: F401
 from app.models.foundation import (  # noqa: F401  (import for Alembic metadata discovery)
     AuditLog,
     AuthSession,

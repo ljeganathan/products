@@ -39,6 +39,10 @@ def test_a_sound_production_setup_starts():
         ({"database_url": "postgresql+psycopg://wp@db:5432/wp"}, "password"),
         ({"auth_enabled": False}, "AUTH_ENABLED"),
         ({"cors_origins": "http://a.example,*"}, "CORS"),
+        (
+            {"openai_api_key": "sk-x", "openai_base_url": "http://proxy.example/v1"},
+            "OPENAI_BASE_URL",
+        ),
     ],
 )
 def test_unsafe_production_settings_are_refused(over, words):

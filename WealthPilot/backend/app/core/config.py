@@ -29,6 +29,14 @@ class Settings(BaseSettings):
     # on a LAN address (browsers accept Secure cookies on http://localhost, but not on other http addresses).
     cookie_secure: bool | None = None
 
+    # AI assistant (Phase 11). The key lives only here, never in the database or a log. Off until the owner opts in.
+    openai_api_key: str | None = None
+    openai_model: str = "gpt-4o-mini"
+    openai_base_url: str = (
+        "https://api.openai.com/v1"  # change only for a proxy; production requires https
+    )
+    ai_daily_call_limit: int = 30
+
     max_upload_bytes: int = 10 * 1024 * 1024
     amfi_navall_url: str = "https://www.amfiindia.com/spages/NAVAll.txt"
 
@@ -67,6 +75,8 @@ class Settings(BaseSettings):
         if not self.auth_enabled:
             bad.append("AUTH_ENABLED must stay true")
         origins = self.cors_origin_list
+        if self.openai_api_key and not self.openai_base_url.lower().startswith("https://"):
+            bad.append("OPENAI_BASE_URL must use https when an API key is set")
         if "*" in origins:
             bad.append("CORS_ORIGINS must not contain *")
         if bad:

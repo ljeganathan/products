@@ -13,6 +13,7 @@ import { Integrations } from '@/pages/Integrations'
 import { Imports } from '@/pages/Imports'
 import { Investments } from '@/pages/Investments'
 import { Access } from '@/pages/Access'
+import { AiInsights } from '@/pages/AiInsights'
 import { AuditLog } from '@/pages/AuditLog'
 import { Reports } from '@/pages/Reports'
 import { Account } from '@/pages/Account'
@@ -48,10 +49,11 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/wealth-gap" element={<WealthGap />} />
             <Route path="/sip" element={<SipPage />} />
             <Route path="/access" element={<Access />} />
+            <Route path="/ai" element={<AiInsights />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/audit-log" element={<AuditLog />} />
             <Route path="/account" element={<Account />} />
-            {NAV.filter((n) => !['/', '/imports', '/transactions', '/investments', '/family-members', '/family-portfolio', '/integrations', '/analytics', '/goals', '/goal-allocation', '/fixed-deposits', '/wealth-gap', '/sip', '/access', '/reports', '/audit-log'].includes(n.path)).map((n) => (
+            {NAV.filter((n) => !['/', '/imports', '/transactions', '/investments', '/family-members', '/family-portfolio', '/integrations', '/analytics', '/goals', '/goal-allocation', '/fixed-deposits', '/wealth-gap', '/sip', '/access', '/reports', '/audit-log', '/ai'].includes(n.path)).map((n) => (
               <Route key={n.path} path={n.path} element={<Placeholder />} />
             ))}
             <Route path="*" element={<Placeholder />} />

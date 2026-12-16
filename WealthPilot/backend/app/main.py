@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from app import __version__
 from app.api.deps import current_family
 from app.api.v1 import (
+    ai,
     allocations,
     analytics,
     auth,
@@ -87,6 +88,7 @@ app.include_router(portfolio.router, prefix="/api/v1", dependencies=PROTECTED)
 app.include_router(nav.router, prefix="/api/v1", dependencies=PROTECTED)
 app.include_router(analytics.router, prefix="/api/v1", dependencies=PROTECTED)
 app.include_router(projections.router, prefix="/api/v1", dependencies=PROTECTED)
+app.include_router(ai.router, prefix="/api/v1", dependencies=PROTECTED)
 app.include_router(reports.router, prefix="/api/v1", dependencies=PROTECTED)
 app.include_router(sip.router, prefix="/api/v1", dependencies=PROTECTED)
 app.include_router(goals.router, prefix="/api/v1", dependencies=PROTECTED)

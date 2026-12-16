@@ -6,7 +6,7 @@ import { logout } from '@/lib/authApi'
 import { NAV } from './nav'
 import { cn } from '@/lib/utils'
 
-const CURRENT_PHASE = 9
+const CURRENT_PHASE = 11
 const GROUPS = ['Overview', 'Portfolio', 'Plan', 'Data', 'More']
 
 export function Layout() {

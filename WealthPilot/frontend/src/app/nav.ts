@@ -1,4 +1,4 @@
-import { BarChart3, Briefcase, Landmark, KeyRound, CalendarClock, FileText, Layers, ScrollText, LayoutDashboard, Plug, Receipt, Target, TrendingUp, Upload, Users, type LucideIcon } from 'lucide-react'
+import { BarChart3, Briefcase, Landmark, KeyRound, CalendarClock, FileText, Layers, ScrollText, Sparkles, LayoutDashboard, Plug, Receipt, Target, TrendingUp, Upload, Users, type LucideIcon } from 'lucide-react'
 
 export interface NavItem { path: string; label: string; phase: number; blurb: string; icon: LucideIcon; group: string; scoped?: boolean; owner?: boolean }
 
@@ -13,6 +13,7 @@ export const NAV: NavItem[] = [
   { path: '/goals', label: 'Goals & Buckets', phase: 6, group: 'Plan', icon: Target, blurb: 'Goals, targets and progress.' },
   { path: '/goal-allocation', label: 'Goal Allocation', phase: 6, group: 'Plan', icon: Layers, blurb: 'Split units or percentages across goals.' },
   { path: '/wealth-gap', label: 'Wealth Gap Analyzer', phase: 7, group: 'Plan', icon: TrendingUp, blurb: 'Projections, required SIP and wealth gap.' },
+  { path: '/ai', label: 'AI Insights', phase: 11, group: 'Plan', icon: Sparkles, blurb: 'Plain-English reading of your portfolio.' },
   { path: '/sip', scoped: true, label: 'SIP Management', phase: 8, group: 'Plan', icon: CalendarClock, blurb: 'SIP tracking and upcoming instalments.' },
   { path: '/imports', label: 'Data Imports', phase: 3, group: 'Data', icon: Upload, blurb: 'Upload MF Central CAS, preview, confirm, roll back.' },
   { path: '/integrations', label: 'Integrations', phase: 4, group: 'Data', icon: Plug, blurb: 'AMFI NAV and future data sources.' },
