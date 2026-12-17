@@ -237,3 +237,35 @@ def test_manual_sip_validation_and_scope(w, db):
     db.flush()
     with pytest.raises(ServiceError):
         SipService(db, f2.id).update(ok["id"], {"amount": "1"})
+
+
+def test_monthly_sip_is_split_by_goal_with_rupee_amounts(w):
+    h = w.holding()
+    add_sips(w, h, monthly(months_ago(7), 8, "5000"))
+    w.db.commit()
+    from app.services.allocation_service import AllocationService
+
+    edu, ret = w.goal("Edu")["id"], w.goal("Ret")["id"]
+    AllocationService(w.db, w.fam.id).set_split_rule(
+        h.id,
+        [
+            {"bucket": "GOAL", "goal_id": edu, "percent": "40"},
+            {"bucket": "GOAL", "goal_id": ret, "percent": "30"},
+            {"bucket": "GENERAL", "percent": "30"},
+        ],
+    )
+    SipService(w.db, w.fam.id).refresh()
+    t = SipService(w.db, w.fam.id).list_schedules()["totals"]
+    got = {r["name"]: (r["monthly"], r["goal_id"]) for r in t["by_goal"]}
+    assert got["Edu"] == ("2000.00", edu) and got["Ret"] == ("1500.00", ret)
+    assert got["General"] == ("1500.00", None)
+    assert sum(D(r["monthly"]) for r in t["by_goal"]) == D(t["monthly_outflow"])
+
+
+def test_unsplit_sip_counts_as_general(w):
+    h = w.holding()
+    add_sips(w, h, monthly(months_ago(7), 8, "5000"))
+    w.db.commit()
+    SipService(w.db, w.fam.id).refresh()
+    t = SipService(w.db, w.fam.id).list_schedules()["totals"]
+    assert [(r["name"], r["monthly"]) for r in t["by_goal"]] == [("General", "5000.00")]

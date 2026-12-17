@@ -6,6 +6,8 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardHeader } from '@/components/ui/card'
 import { Alert, EmptyState, PageHeader, Stat } from '@/components/ui/kit'
 import { fmtCompact, fmtDate, fmtMoney, fmtPct, signTone } from '@/lib/format'
+import { FilterBar } from '@/components/FilterBar'
+import { NO_FILTER, type Filters } from '@/lib/filters'
 import { type Concentration, getConcentration, getFd, getFunds, getRealised, getReturns, getTrailing } from '@/lib/analyticsApi'
 import { getMembers } from '@/lib/portfolioApi'
 import { cn } from '@/lib/utils'
@@ -75,7 +77,7 @@ function ReturnsTab() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="You put in" value={fmtCompact(r.invested)} sub={r.withdrawn !== '0.00' ? `${fmtCompact(r.withdrawn)} already taken out` : fmtMoney(r.invested)} />
         <Stat label="Worth today" value={fmtCompact(r.current_value)} sub={`at NAV of ${fmtDate(r.as_of)}`} />
-        <Stat label="Total gain" value={fmtCompact(r.gain)} tone={tone(r.gain)} sub={`${fmtPct(r.gain_pct)} of money put in`} />
+        <Stat label="Absolute gain" value={fmtCompact(r.gain)} tone={tone(r.gain)} sub={`${fmtPct(r.gain_pct)} of money put in`} />
         <Stat label="Avg gain per month" value={fmtCompact(r.avg_gain_per_month)} tone={tone(r.avg_gain_per_month)} sub={`${fmtMoney(r.avg_gain_per_day)} per day, a simple average`} />
       </div>
 
@@ -130,16 +132,17 @@ function ReturnsTab() {
 
 function FundsTab() {
   const [showExited, setShowExited] = useState(false)
+  const [f, setF] = useState<Filters>(NO_FILTER)
   const q = useQuery({ queryKey: ['funds'], queryFn: getFunds })
-  const rows = (q.data ?? []).filter((r) => showExited || r.open)
+  const rows = (q.data ?? []).filter((r) => (showExited || r.open) && (!f.member || r.member_id === f.member) && (!f.platform || r.platform_id === f.platform))
   const flagged = rows.filter((r) => r.cost_flag).length
   return (
     <div className="space-y-4">
-      <label className="flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-[var(--primary)]" checked={showExited} onChange={(e) => setShowExited(e.target.checked)} />Include funds you have fully sold</label>
+      <FilterBar value={f} onChange={setF} extra={<label className="flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-[var(--primary)]" checked={showExited} onChange={(e) => setShowExited(e.target.checked)} />Include funds you have fully sold</label>} />
       {flagged > 0 && <Alert tone="warning" title={`${flagged} fund(s) differ from your statement's cost`}>Our cost from your transactions differs by more than stamp duty would explain. Check the “Cost check” column.</Alert>}
       <Card className="overflow-x-auto p-0">
         <table className="tbl">
-          <thead><tr><th>Fund</th><th className="r">Put in</th><th className="r">Worth</th><th className="r">Gain</th><th className="r" title="Effective annual rate">Yearly rate</th><th>Cost check</th></tr></thead>
+          <thead><tr><th>Fund</th><th className="r">Put in</th><th className="r">Worth</th><th className="r">Absolute gain</th><th className="r" title="Effective annual rate">Yearly rate</th><th>Cost check</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.holding_id}>
               <td className="max-w-80"><div className="truncate font-medium" title={r.scheme}>{r.scheme}</div><div className="text-xs text-muted">{r.member}{!r.open && ' · sold'} · since {fmtDate(r.first_date)}</div></td>

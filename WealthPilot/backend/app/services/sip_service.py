@@ -19,7 +19,7 @@ from app.domain.sip import (
 )
 from app.models.foundation import AuditLog, FamilyMember
 from app.models.goals import HoldingSplitRule, InvestmentGoal
-from app.models.ledger import Folio, Holding, MutualFundScheme, Transaction
+from app.models.ledger import Folio, Holding, MutualFundScheme, Platform, Transaction
 from app.models.sip import SipSchedule
 
 ZERO = Decimal(0)
@@ -149,15 +149,17 @@ class SipService:
         for r in self.db.execute(select(HoldingSplitRule).where(HoldingSplitRule.holding_id.in_(holding_ids), HoldingSplitRule.superseded_at.is_(None))).scalars():  # fmt: skip
             out[r.holding_id].append(
                 {
+                    "goal_id": str(r.goal_id) if r.goal_id else None,
                     "name": names.get(r.goal_id, "General") if r.goal_id else "General",
                     "percent": f"{r.percent:f}".rstrip("0").rstrip("."),
+                    "_pct": r.percent,
                 }
             )
         return out
 
     def list_schedules(self, include_ended: bool = True) -> dict:
-        q = select(SipSchedule, MutualFundScheme.display_name, FamilyMember.display_name, Folio.folio_last4).join(Holding, Holding.id == SipSchedule.holding_id) \
-            .join(MutualFundScheme, MutualFundScheme.id == Holding.scheme_id).join(Folio, Folio.id == Holding.folio_id) \
+        q = select(SipSchedule, MutualFundScheme.display_name, FamilyMember.display_name, Folio.folio_last4, Holding.platform_id, Platform.name).join(Holding, Holding.id == SipSchedule.holding_id) \
+            .outerjoin(Platform, Platform.id == Holding.platform_id).join(MutualFundScheme, MutualFundScheme.id == Holding.scheme_id).join(Folio, Folio.id == Holding.folio_id) \
             .join(FamilyMember, FamilyMember.id == SipSchedule.member_id).where(SipSchedule.family_id == self.family_id)  # fmt: skip
         if self.members is not None:
             q = q.where(SipSchedule.member_id.in_(self.members))
@@ -169,7 +171,7 @@ class SipService:
         splits = self._goal_split(hids) if hids else {}
         today = date.today()
         items = []
-        for s, scheme, member, last4 in rows:
+        for s, scheme, member, last4, plat_id, plat_name in rows:
             t = [x for x in txns.get(s.holding_id, []) if x[0] >= s.start_date - timedelta(days=7)]
             paid_months = {month_key(d) for d, _, _ in t}
             last = max((d for d, _, _ in t), default=None)
@@ -211,7 +213,12 @@ class SipService:
                 "last_instalment": last.isoformat() if last else None, "days_since_last": gap, "next_due": nd.isoformat() if nd else None,
                 "days_to_next": (nd - today).days if nd else None, "missed_months": [f"{y}-{m:02d}" for y, m in missed], "state": state,
                 "may_have_stopped": bool(s.status == "ACTIVE" and gap is not None and gap > STOPPED_AFTER_DAYS and not finished),
-                "goes_to": splits.get(s.holding_id, []),
+                "platform_id": str(plat_id) if plat_id else None, "platform": plat_name,
+                "goes_to": [
+                    {"goal_id": g["goal_id"], "name": g["name"], "percent": g["percent"], "monthly": str((s.amount * g["_pct"] / 100).quantize(Decimal("0.01")))}
+                    for g in splits.get(s.holding_id, [])
+                ]
+                or [{"goal_id": None, "name": "General", "percent": "100", "monthly": str(s.amount)}],
             })  # fmt: skip
         if not include_ended:
             items = [i for i in items if i["state"] not in ("ENDED", "COMPLETED")]
@@ -219,9 +226,22 @@ class SipService:
         by_member: dict = defaultdict(lambda: ZERO)
         for i in live:
             by_member[i["member"]] += Decimal(i["amount"])
+        by_goal: dict = {}
+        for i in live:  # each SIP's monthly amount, split by where its new units are set to go
+            for g in i["goes_to"]:
+                row = by_goal.setdefault(
+                    g["goal_id"],
+                    {"goal_id": g["goal_id"], "name": g["name"], "monthly": ZERO, "sips": 0},
+                )
+                row["monthly"] += Decimal(g["monthly"])
+                row["sips"] += 1
         return {
             "items": items,
             "totals": {
+                "by_goal": sorted(
+                    ({**r, "monthly": str(r["monthly"])} for r in by_goal.values()),
+                    key=lambda r: (r["goal_id"] is None, -Decimal(r["monthly"])),
+                ),
                 "active": len(live), "monthly_outflow": str(sum((Decimal(i["amount"]) for i in live), ZERO)),
                 "with_missed": sum(1 for i in live if i["state"] == "MISSED"), "may_have_stopped": sum(1 for i in items if i["may_have_stopped"]),
                 "by_member": [{"member": k, "monthly": str(v)} for k, v in sorted(by_member.items())],

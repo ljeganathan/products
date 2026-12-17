@@ -16,9 +16,9 @@ export interface Summary {
 export interface Overview {
   as_of: string | null
   total: { value: string; invested: string; gain: string; gain_pct: string | null; mutual_funds_pct: string | null; fixed_deposits_pct: string | null }
-  mutual_funds: { value: string; invested: string; gain: string; gain_pct: string | null; holdings: number }
+  mutual_funds: { value: string; invested: string; gain: string; gain_pct: string | null; holdings: number; xirr_pct: string | null }
   fixed_deposits: {
-    count: number; principal: string; value: string; interest_so_far: string; matured_not_closed: number; maturing_90_days: number
+    count: number; principal: string; value: string; interest_so_far: string; avg_effective_rate_pct: string | null; matured_not_closed: number; maturing_90_days: number
     next_maturities: { id: string; name: string; bank: string; member: string; goal: string | null; maturity_date: string; days_to_maturity: number; state: string; value_today: string; maturity_value: string; rate: string }[]
   }
   allocation: { name: string; value: string; share_pct: string | null }[]
@@ -39,8 +39,8 @@ export const getNavJobs = async () => (await api.get<{ items: Job[] }>('/nav/job
 export const startNavUpdate = async (v: { kind: 'DAILY' | 'BACKFILL'; deep?: boolean }) => (await api.post<Job>('/nav/update', v)).data
 export const getPlatforms = async () => (await api.get<{ items: Platform[] }>('/platforms')).data.items
 export const setPlatform = async (holdingId: string, platformId: string | null) => (await api.patch(`/portfolio/holdings/${holdingId}/platform`, { platform_id: platformId })).data
-export const getTxns = async (offset: number, memberId: string, txnType: string) =>
-  (await api.get<{ total: number; items: Txn[] }>('/portfolio/transactions', { params: { limit: 50, offset, member_id: memberId || undefined, txn_type: txnType || undefined } })).data
+export const getTxns = async (offset: number, memberId: string, txnType: string, platformId = '') =>
+  (await api.get<{ total: number; items: Txn[] }>('/portfolio/transactions', { params: { limit: 50, offset, member_id: memberId || undefined, platform_id: platformId || undefined, txn_type: txnType || undefined } })).data
 export const getMembers = async () => (await api.get<{ items: Member[] }>('/family/members')).data.items
 export const createMember = async (body: { display_name: string; relationship?: string; pan?: string }) => (await api.post<Member>('/family/members', body)).data
 export const getMasterStatus = async () => (await api.get<{ schemes: number; last_refreshed?: string | null; [k: string]: unknown }>('/schemes/master/status')).data

@@ -5,9 +5,9 @@ export interface Sip {
   start_date: string; end_date: string | null; status: 'ACTIVE' | 'PAUSED' | 'ENDED'; origin: 'INFERRED' | 'MANUAL'; edited: boolean; note: string | null
   instalments_paid: number; instalments_total: number | null; instalments_left: number | null; last_instalment: string | null; days_since_last: number | null
   next_due: string | null; days_to_next: number | null; missed_months: string[]; state: 'ON_TRACK' | 'MISSED' | 'PAUSED' | 'ENDED' | 'COMPLETED'
-  may_have_stopped: boolean; goes_to: { name: string; percent: string }[]
+  may_have_stopped: boolean; platform: string | null; platform_id: string | null; goes_to: { goal_id: string | null; name: string; percent: string; monthly: string }[]
 }
-export interface SipList { items: Sip[]; totals: { active: number; monthly_outflow: string; with_missed: number; may_have_stopped: number; by_member: { member: string; monthly: string }[] } }
+export interface SipList { items: Sip[]; totals: { by_goal: { goal_id: string | null; name: string; monthly: string; sips: number }[]; active: number; monthly_outflow: string; with_missed: number; may_have_stopped: number; by_member: { member: string; monthly: string }[] } }
 export interface Upcoming { days: number; total: string; items: { date: string; scheme: string; member: string; amount: string; sip_id: string }[] }
 
 export const getSips = async () => (await api.get<SipList>('/sip')).data

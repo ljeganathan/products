@@ -301,3 +301,16 @@ def test_member_limited_overview_counts_only_their_deposits(w, db):
         mine["fixed_deposits"]["count"] == 1 and mine["fixed_deposits"]["principal"] == "50000.00"
     )
     assert [m["name"] for m in mine["by_member"]] == ["Other"]
+
+
+def test_overview_carries_yearly_rates_beside_the_absolute_gain(w):
+    from app.services.overview import overview
+
+    empty = overview(w.db, w.fam.id)
+    assert empty["mutual_funds"]["xirr_pct"] is None
+    assert empty["fixed_deposits"]["avg_effective_rate_pct"] is None
+    FDService(w.db, w.fam.id).create(fd_data(w))
+    o = overview(w.db, w.fam.id)
+    rate = D(o["fixed_deposits"]["avg_effective_rate_pct"])
+    assert D("5") < rate < D("12")  # a single deposit: its own effective rate
+    assert o["total"]["gain_pct"] is not None  # absolute gain is still reported separately

@@ -11,7 +11,7 @@ export interface FdCompare {
   series: { date: string; mf_value: string; fd_value: string }[]; notes: string[]
 }
 export interface FundRow {
-  holding_id: string; scheme: string; member: string; open: boolean; invested: string; withdrawn: string; value: string; gain: string; gain_pct: string | null
+  holding_id: string; scheme: string; member: string; member_id: string; platform_id: string | null; open: boolean; invested: string; withdrawn: string; value: string; gain: string; gain_pct: string | null
   xirr_pct: string | null; xirr_reason: string | null; fifo_cost: string | null; reported_cost: string | null; cost_diff: string | null; cost_flag: boolean
   lot_errors: string[]; realised_gain: string; first_date: string
 }

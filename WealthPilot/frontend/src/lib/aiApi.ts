@@ -18,7 +18,7 @@ export const setAiEnabled = async (enabled: boolean) => (await api.put<AiStatus>
 export const getAiPreview = async () => (await api.get<AiPreview>('/ai/preview')).data
 export const runInsights = async (refresh: boolean) => (await api.post<AiResult>('/ai/insights', { refresh })).data
 export const askAi = async (question: string) => (await api.post<AiResult>('/ai/ask', { question })).data
-export const getAiHistory = async () => (await api.get<{ items: AiResult[] }>('/ai/history')).data.items
+export const getAiHistory = async () => (await api.get<{ items: AiResult[] }>('/ai/history', { params: { limit: 100 } })).data.items
 
 /** The model only ever saw "Member 1" / "Goal 2". Put the real names back for reading on this computer. */
 export function withNames(text: string, names: Record<string, string>): string {

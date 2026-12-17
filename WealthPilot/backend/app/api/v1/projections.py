@@ -1,12 +1,16 @@
+import json
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import current_family
+from app.api.deps import current_family, get_principal
+from app.core.errors import ServiceError
 from app.db.session import get_db
 from app.models.foundation import Family
+from app.services.auth_service import Principal
+from app.services.fd_import_service import FdImportService
 from app.services.fd_service import FDService
 from app.services.projection_service import ProjectionService, calculate
 
@@ -67,6 +71,46 @@ def _p(db: Session, fam: Family) -> ProjectionService:
 @router.get("/fixed-deposits")
 def list_fds(fam: Fam, db: Db, include_closed: bool = False):
     return _fd(db, fam).list_deposits(include_closed)
+
+
+@router.post("/fixed-deposits/import/preview")
+async def preview_fd_import(
+    db: Db,
+    p: Principal = Depends(get_principal),
+    file: UploadFile = File(...),
+    member_id: str | None = Form(None),
+    bank: str | None = Form(None),
+):
+    """Read a bank's FD summary and say what each row is. Stores nothing."""
+    svc = FdImportService(db, p.family.id, p.user.id if p.user else None)
+    return svc.preview(
+        file.filename or "upload.xls", await file.read(), member_id or None, bank or None
+    )
+
+
+@router.post("/fixed-deposits/import/commit")
+async def commit_fd_import(
+    db: Db,
+    p: Principal = Depends(get_principal),
+    file: UploadFile = File(...),
+    member_id: str = Form(...),
+    bank: str | None = Form(None),
+    decisions: str = Form("{}"),
+):
+    """Apply the chosen action for each row of the same file. A row with no choice is skipped unless it is new."""
+    try:
+        chosen = json.loads(decisions)
+        assert isinstance(chosen, dict) and all(
+            isinstance(k, str) and isinstance(v, str) for k, v in chosen.items()
+        )
+    except (ValueError, AssertionError):
+        raise ServiceError(
+            "DECISIONS_INVALID", "decisions must be a JSON object of row key to action", 422
+        ) from None
+    svc = FdImportService(db, p.family.id, p.user.id if p.user else None)
+    return svc.commit(
+        file.filename or "upload.xls", await file.read(), member_id, bank or None, chosen
+    )
 
 
 @router.post("/fixed-deposits", status_code=201)

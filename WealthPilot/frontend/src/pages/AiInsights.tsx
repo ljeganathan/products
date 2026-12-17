@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Eye, Lock, MessageCircleQuestion, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react'
-import { useState } from 'react'
+import { ChevronDown, ChevronRight, Eye, Lock, MessageCircleQuestion, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useMe } from '@/app/useMe'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -16,6 +16,23 @@ const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: '2-di
 function Text({ value, names }: { value: string; names: Record<string, string> }) {
   // plain text only: the model's words are never rendered as HTML
   return <>{withNames(value, names).split('\n').filter(Boolean).map((l, i) => <p key={i} className="mb-2 last:mb-0">{l}</p>)}</>
+}
+
+function InsightsView({ r }: { r: AiResult }) {
+  const i = r.insights
+  if (!i) return <p className="text-sm text-muted">{r.status === 'ERROR' ? `Not answered (${r.error_code ?? 'error'}).` : 'No content recorded.'}</p>
+  return (
+    <div className="space-y-4">
+      <p className="text-lg font-semibold">{withNames(i.headline, r.names)}</p>
+      <ul className="space-y-3">{i.observations.map((o, k) => (
+        <li key={k} className="rounded-xl border border-border p-4"><div className="mb-1 flex items-center gap-2"><Badge tone={TONE[o.tone]}>{o.tone === 'positive' ? 'Good sign' : o.tone === 'watch' ? 'Worth a look' : 'Note'}</Badge><b>{withNames(o.title, r.names)}</b></div><p className="text-sm text-muted">{withNames(o.detail, r.names)}</p></li>
+      ))}</ul>
+      {i.questions_for_adviser.length > 0 && (
+        <div><div className="mb-1 text-sm font-semibold">Questions to discuss with an adviser</div><ul className="list-disc pl-5 text-sm text-muted">{i.questions_for_adviser.map((q, k) => <li key={k}>{withNames(q, r.names)}</li>)}</ul></div>
+      )}
+      <p className="text-xs text-muted">{r.cached ? 'Reused from earlier today · ' : ''}{when(r.created_at)} · {r.model} · ESTIMATE. {r.disclaimer}</p>
+    </div>
+  )
 }
 
 function Preview({ onClose }: { onClose: () => void }) {
@@ -42,14 +59,21 @@ export function AiInsights() {
   const history = useQuery({ queryKey: ['ai-history'], queryFn: getAiHistory, enabled: !!status.data?.enabled })
   const [showPreview, setShowPreview] = useState(false)
   const [question, setQuestion] = useState('')
-  const [insights, setInsights] = useState<AiResult | null>(null)
-  const [answer, setAnswer] = useState<AiResult | null>(null)
+  const [fresh, setFresh] = useState<AiResult | null>(null)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const bottom = useRef<HTMLDivElement>(null)
   const [err, setErr] = useState('')
   const refresh = () => { qc.invalidateQueries({ queryKey: ['ai-status'] }); qc.invalidateQueries({ queryKey: ['ai-history'] }) }
   const sw = useMutation({ mutationFn: setAiEnabled, onSuccess: () => { setErr(''); refresh() }, onError: (e) => setErr(errText(e)) })
-  const gen = useMutation({ mutationFn: runInsights, onSuccess: (r) => { setErr(''); setInsights(r); refresh() }, onError: (e) => { setErr(errText(e)); refresh() } })
-  const ask = useMutation({ mutationFn: askAi, onSuccess: (r) => { setErr(''); setAnswer(r); refresh() }, onError: (e) => { setErr(errText(e)); refresh() } })
+  const gen = useMutation({ mutationFn: runInsights, onSuccess: (r) => { setErr(''); setFresh(r); refresh() }, onError: (e) => { setErr(errText(e)); refresh() } })
+  const ask = useMutation({ mutationFn: askAi, onSuccess: () => { setErr(''); setQuestion(''); refresh() }, onError: (e) => { setErr(errText(e)); refresh() } })
   const s = status.data
+  // everything below is rebuilt from the saved record, so it is still here after a reload or a sign-out
+  const saved = history.data ?? []
+  const insights = fresh ?? saved.find((h) => h.feature === 'INSIGHTS' && h.status === 'OK') ?? null
+  const chat = saved.filter((h) => h.feature === 'QUESTION').reverse()
+  const chatLen = chat.length
+  useEffect(() => { if (chatLen) bottom.current?.scrollIntoView({ block: 'nearest' }) }, [chatLen, ask.isPending])
 
   if (me.scoped) return <div><PageHeader title="AI Insights" /><Card><EmptyState icon={<Lock className="size-6" />} title="Not part of your access">AI Insights summarise the whole family, so they are closed to member-limited accounts.</EmptyState></Card></div>
 
@@ -96,18 +120,7 @@ export function AiInsights() {
               action={me.can_write ? <Button variant="primary" loading={gen.isPending} icon={insights ? <RefreshCw className="size-4" /> : <Sparkles className="size-4" />} onClick={() => gen.mutate(!!insights)}>{insights ? 'Ask again' : 'Generate insights'}</Button> : undefined} />
             {!insights && !gen.isPending && <p className="text-sm text-muted">{me.can_write ? 'Press Generate to read your portfolio.' : 'Only owners and editors can generate new insights.'}</p>}
             {gen.isPending && <p className="text-sm text-muted">Reading your summary… this takes a few seconds.</p>}
-            {insights?.insights && (
-              <div className="space-y-4">
-                <p className="text-lg font-semibold">{withNames(insights.insights.headline, insights.names)}</p>
-                <ul className="space-y-3">{insights.insights.observations.map((o, i) => (
-                  <li key={i} className="rounded-xl border border-border p-4"><div className="mb-1 flex items-center gap-2"><Badge tone={TONE[o.tone]}>{o.tone === 'positive' ? 'Good sign' : o.tone === 'watch' ? 'Worth a look' : 'Note'}</Badge><b>{withNames(o.title, insights.names)}</b></div><p className="text-sm text-muted">{withNames(o.detail, insights.names)}</p></li>
-                ))}</ul>
-                {insights.insights.questions_for_adviser.length > 0 && (
-                  <div><div className="mb-1 text-sm font-semibold">Questions to discuss with an adviser</div><ul className="list-disc pl-5 text-sm text-muted">{insights.insights.questions_for_adviser.map((q, i) => <li key={i}>{withNames(q, insights.names)}</li>)}</ul></div>
-                )}
-                <p className="text-xs text-muted">{insights.cached ? 'Reused from earlier today · ' : ''}{when(insights.created_at)} · {insights.model} · ESTIMATE. {insights.disclaimer}</p>
-              </div>
-            )}
+            {insights?.insights && <InsightsView r={insights} />}
           </Card>
 
           <Card>
@@ -118,19 +131,49 @@ export function AiInsights() {
                 <div className="flex items-center justify-between"><span className="text-xs text-muted">{question.length}/500</span><Button type="submit" variant="primary" loading={ask.isPending} icon={<MessageCircleQuestion className="size-4" />}>Ask</Button></div>
               </form>
             ) : <p className="text-sm text-muted">Only owners and editors can ask questions.</p>}
-            {answer && answer.status === 'OK' && (
-              <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm"><Text value={answer.text ?? ''} names={answer.names} /><p className="mt-2 text-xs text-muted">{when(answer.created_at)} · {answer.model} · {answer.disclaimer}</p></div>
+            {(chat.length > 0 || ask.isPending) && (
+              <div className="mt-4 max-h-[28rem] space-y-3 overflow-y-auto rounded-xl border border-border bg-slate-50 p-3" aria-live="polite">
+                {chat.map((c) => (
+                  <Fragment key={c.id}>
+                    <div className="flex justify-end"><div className="max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-white">{withNames(c.question ?? '', c.names)}<div className="mt-1 text-[11px] opacity-75">{when(c.created_at)}</div></div></div>
+                    <div className="flex justify-start"><div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-border bg-white px-3.5 py-2 text-sm">
+                      {c.status === 'OK' ? <Text value={c.text ?? ''} names={c.names} /> : <span className="text-danger">Not answered ({c.error_code ?? 'error'}). Try again.</span>}
+                      <div className="mt-1 text-[11px] text-muted">{c.model}{c.status === 'OK' ? ' · ESTIMATE, not advice' : ''}</div></div></div>
+                  </Fragment>
+                ))}
+                {ask.isPending && <div className="flex justify-start"><div className="rounded-2xl rounded-bl-sm border border-border bg-white px-3.5 py-2 text-sm text-muted">Thinking…</div></div>}
+                <div ref={bottom} />
+              </div>
             )}
+            {chat.length > 0 && <p className="mt-2 text-xs text-muted">{insights?.disclaimer ?? 'General information, not personal investment, tax or legal advice.'} Past questions are kept here; each one is answered on its own, without memory of the earlier ones.</p>}
           </Card>
 
           <Card className="p-0">
-            <div className="p-5 pb-2"><CardHeader title="Everything sent so far" hint="Each request is recorded here and cannot be edited or deleted." /></div>
+            <div className="p-5 pb-2"><CardHeader title="History" hint="Every request, newest first. Click a row to read the full question and answer. Records cannot be edited or deleted." /></div>
             {history.data && history.data.length > 0 ? (
-              <table className="tbl"><thead><tr><th>When</th><th>What</th><th>Result</th><th className="r">Tokens</th></tr></thead>
-                <tbody>{history.data.map((h) => (
-                  <tr key={h.id}><td className="whitespace-nowrap">{when(h.created_at)}</td><td className="max-w-80"><div className="truncate">{h.feature === 'INSIGHTS' ? 'Portfolio insights' : withNames(h.question ?? 'Question', h.names)}</div></td>
-                    <td>{h.status === 'OK' ? <Badge tone="ok">Answered</Badge> : <Badge tone="bad">{h.error_code ?? 'Error'}</Badge>}</td><td className="r num">{h.tokens.prompt != null ? `${h.tokens.prompt} + ${h.tokens.completion}` : '—'}</td></tr>
-                ))}</tbody></table>
+              <table className="tbl"><thead><tr><th className="w-8" /><th>When</th><th>What</th><th>Result</th><th className="r">Tokens</th></tr></thead>
+                <tbody>{history.data.map((h) => {
+                  const open = openId === h.id
+                  return (
+                    <Fragment key={h.id}>
+                      <tr className="cursor-pointer hover:bg-slate-50" onClick={() => setOpenId(open ? null : h.id)}>
+                        <td><button className="text-muted" aria-expanded={open} aria-label={open ? 'Hide this exchange' : 'Show this exchange'}>{open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}</button></td>
+                        <td className="whitespace-nowrap">{when(h.created_at)}</td><td className="max-w-80"><div className="truncate">{h.feature === 'INSIGHTS' ? 'Portfolio insights' : withNames(h.question ?? 'Question', h.names)}</div></td>
+                        <td>{h.status === 'OK' ? <Badge tone="ok">Answered</Badge> : <Badge tone="bad">{h.error_code ?? 'Error'}</Badge>}</td><td className="r num">{h.tokens.prompt != null ? `${h.tokens.prompt} + ${h.tokens.completion}` : '—'}</td></tr>
+                      {open && (
+                        <tr><td /><td colSpan={4} className="bg-slate-50 !whitespace-normal">
+                          {h.feature === 'QUESTION' ? (
+                            <div className="space-y-2 py-2 text-sm">
+                              <div><span className="text-xs font-semibold uppercase text-muted">You asked</span><p>{withNames(h.question ?? '', h.names)}</p></div>
+                              <div><span className="text-xs font-semibold uppercase text-muted">Answer</span>{h.status === 'OK' ? <Text value={h.text ?? ''} names={h.names} /> : <p className="text-danger">Not answered ({h.error_code ?? 'error'}).</p>}</div>
+                              <p className="text-xs text-muted">{h.model} · ESTIMATE. {h.disclaimer}</p>
+                            </div>
+                          ) : <div className="py-3"><InsightsView r={h} /></div>}
+                        </td></tr>
+                      )}
+                    </Fragment>
+                  )
+                })}</tbody></table>
             ) : <p className="px-5 pb-5 text-sm text-muted">Nothing sent yet.</p>}
           </Card>
         </>

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, CalendarClock, Landmark, PieChart as PieIcon, TrendingUp, Upload, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { YearlyReturn } from '@/components/YearlyReturn'
 import { Donut, ValueChart } from '@/components/charts'
 import { useMe } from '@/app/useMe'
 import { CLASS_COLOR, CLASS_LABEL } from '@/lib/assetClass'
@@ -10,6 +11,7 @@ import { Card, CardHeader } from '@/components/ui/card'
 import { Alert, EmptyState, PageHeader, Stat } from '@/components/ui/kit'
 import { fmtCompact, fmtDate, fmtMoney, fmtPct, signTone } from '@/lib/format'
 import { getOverview, getSummary, getValueHistory, type Summary } from '@/lib/portfolioApi'
+import { getFunds, type FundRow } from '@/lib/analyticsApi'
 import { getSips } from '@/lib/sipApi'
 
 const SeeAll = ({ to, text }: { to: string; text: string }) => <Link to={to} className="inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline">{text} <ArrowRight className="size-3.5" /></Link>
@@ -20,6 +22,8 @@ export function Dashboard() {
   const ov = useQuery({ queryKey: ['overview'], queryFn: getOverview })
   const hist = useQuery({ queryKey: ['value-history'], queryFn: getValueHistory })
   const sips = useQuery({ queryKey: ['sips'], queryFn: getSips })
+  const funds = useQuery({ queryKey: ['analytics-funds'], queryFn: getFunds })
+  const xirrOf = new Map((funds.data ?? []).map((f) => [f.scheme + '|' + f.member, f]))
   const s = sum.data
   const o = ov.data
   const fd = o?.fixed_deposits
@@ -56,10 +60,12 @@ export function Dashboard() {
         </Alert>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label="Total investments" value={fmtCompact(o.total.value)} sub={fmtMoney(o.total.value)} icon={<Landmark className="size-4" />} />
         <Stat label="Invested" value={fmtCompact(o.total.invested)} sub="Fund cost plus FD deposits" />
-        <Stat label="Total gain" value={fmtCompact(o.total.gain)} tone={signTone(o.total.gain)} sub={`${fmtPct(o.total.gain_pct)} on invested · includes FD interest`} />
+        <Stat label="Absolute gain" value={fmtCompact(o.total.gain)} tone={signTone(o.total.gain)} sub={`${fmtPct(o.total.gain_pct)} on invested, whatever the time taken · includes FD interest`} />
+        <Stat label="Yearly return (XIRR)" value={o.mutual_funds.xirr_pct != null ? `${o.mutual_funds.xirr_pct}%` : '—'} tone={signTone(o.mutual_funds.xirr_pct)}
+          sub={o.mutual_funds.xirr_pct != null ? `Funds, like an FD paying ${o.mutual_funds.xirr_pct}% a year${fd?.avg_effective_rate_pct ? ` · your FDs average ${fd.avg_effective_rate_pct}%` : ''}` : 'Needs fund transactions and NAVs'} />
         <Stat label="Fixed deposits" value={fd && fd.count > 0 ? fmtCompact(fd.value) : '—'} sub={fd && fd.count > 0 ? `${fmtCompact(fd.interest_so_far)} interest so far · ${fd.count} deposit${fd.count > 1 ? 's' : ''}` : 'None added yet'} icon={<Wallet className="size-4" />} />
       </div>
 
@@ -116,7 +122,7 @@ export function Dashboard() {
         ) : (
           <Card className="lg:col-span-3 p-0">
             <div className="p-5 pb-2"><CardHeader title="Largest holdings" action={<SeeAll to="/investments" text="All investments" />} /></div>
-            <HoldingsTable s={s} />
+            <HoldingsTable s={s} xirrOf={xirrOf} fdRate={fd?.avg_effective_rate_pct} />
           </Card>
         )}
       </div>
@@ -124,7 +130,7 @@ export function Dashboard() {
       {fd && fd.count > 0 && hasFunds && (
         <Card className="p-0">
           <div className="p-5 pb-2"><CardHeader title="Largest holdings" action={<SeeAll to="/investments" text="All investments" />} /></div>
-          <HoldingsTable s={s} />
+          <HoldingsTable s={s} xirrOf={xirrOf} fdRate={fd?.avg_effective_rate_pct} />
         </Card>
       )}
 
@@ -154,14 +160,15 @@ export function Dashboard() {
   )
 }
 
-function HoldingsTable({ s }: { s: Summary }) {
+function HoldingsTable({ s, xirrOf, fdRate }: { s: Summary; xirrOf: Map<string, FundRow>; fdRate: string | null | undefined }) {
   return (
     <table className="tbl">
-      <thead><tr><th>Fund</th><th className="r">Value</th><th className="r">Share</th><th className="r">Gain</th></tr></thead>
+      <thead><tr><th>Fund</th><th className="r">Value</th><th className="r">Share</th><th className="r" title="Absolute gain on money invested">Absolute gain</th><th className="r" title="Annualised from your purchase dates">Yearly (XIRR)</th></tr></thead>
       <tbody>{s.top_holdings.map((h) => (
         <tr key={h.scheme + h.member}><td className="max-w-72"><div className="truncate font-medium" title={h.scheme}>{h.scheme}</div><div className="text-xs text-muted">{h.member}</div></td>
           <td className="r num">{fmtMoney(h.value)}</td><td className="r num">{h.share_pct}%</td>
-          <td className="r"><Badge tone={signTone(h.gain_pct)}>{fmtPct(h.gain_pct)}</Badge></td></tr>
+          <td className="r"><Badge tone={signTone(h.gain_pct)}>{fmtPct(h.gain_pct)}</Badge></td>
+          <td className="r"><YearlyReturn xirr={xirrOf.get(h.scheme + '|' + h.member)?.xirr_pct} firstDate={xirrOf.get(h.scheme + '|' + h.member)?.first_date} fdRate={fdRate} /></td></tr>
       ))}</tbody>
     </table>
   )

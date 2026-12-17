@@ -4,7 +4,7 @@ export interface FixedDeposit {
   id: string; bank: string; label: string | null; member_id: string; member?: string; goal_id: string | null; goal_name: string | null
   principal: string; interest_rate: string; compounding: string; start_date: string; maturity_date: string; maturity_amount_stated: string | null
   effective_rate: string; value_today: string; interest_so_far: string; maturity_value: string; interest_at_maturity: string
-  days_to_maturity: number; state: 'ACTIVE' | 'MATURED' | 'CLOSED'; status: string; closed_on: string | null; closed_amount: string | null; notes: string | null
+  days_to_maturity: number; state: 'ACTIVE' | 'MATURED' | 'CLOSED'; status: string; closed_on: string | null; closed_amount: string | null; notes: string | null; source?: 'MANUAL' | 'IMPORT'; account_last4?: string | null
 }
 export interface FDList { items: FixedDeposit[]; totals: { count: number; principal: string; value_today: string; interest_so_far: string; maturing_90_days: number; matured_not_closed: number } }
 export const COMPOUNDING: Record<string, string> = { monthly: 'Monthly', quarterly: 'Quarterly', half_yearly: 'Half-yearly', annual: 'Yearly' }

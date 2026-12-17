@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, CheckCircle2, ChevronDown, FileSpreadsheet, History, Undo2, UploadCloud } from 'lucide-react'
 import { useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { FdImport } from '@/components/FdImport'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader } from '@/components/ui/card'
@@ -19,6 +21,8 @@ const label = (s: string) => STATUS_LABEL[s] ?? s
 export function Imports() {
   const qc = useQueryClient()
   const [batchId, setBatchId] = useState<string | null>(null)
+  const [params, setParams] = useSearchParams()
+  const kind = params.get('tab') === 'fd' ? 'fd' : 'mf'
   const [error, setError] = useState<string | null>(null)
   const history = useQuery({ queryKey: ['imports', 'history'], queryFn: getHistory })
   const batch = useQuery({ queryKey: ['imports', batchId], queryFn: () => getBatch(batchId!), enabled: !!batchId })
@@ -40,7 +44,14 @@ export function Imports() {
 
   return (
     <div>
-      <PageHeader title="Data Imports" subtitle="Bring in your mutual fund statements. Nothing touches your portfolio until you review it and press Confirm." />
+      <PageHeader title="Data Imports" subtitle={kind === 'fd' ? "Bring in your bank's fixed deposit summary. You see every row and choose what happens before anything is saved." : 'Bring in your mutual fund statements. Nothing touches your portfolio until you review it and press Confirm.'} />
+      <div className="mb-5 inline-flex gap-1 rounded-xl bg-slate-100 p-1" role="tablist">
+        {([['mf', 'Mutual fund statement'], ['fd', 'Fixed deposits (bank file)']] as const).map(([k, text]) => (
+          <button key={k} role="tab" aria-selected={kind === k} onClick={() => setParams(k === 'fd' ? { tab: 'fd' } : {})}
+            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${kind === k ? 'bg-white text-foreground shadow-sm' : 'text-muted hover:text-foreground'}`}>{text}</button>
+        ))}
+      </div>
+      {kind === 'fd' ? <FdImport /> : <>
       {error && <Alert tone="error" className="mb-4" title="Upload failed">{error}</Alert>}
       <DropZone busy={upload.isPending} onFile={(f) => upload.mutate(f)} />
       <Card className="mt-6 p-0">
@@ -63,6 +74,7 @@ export function Imports() {
           </table>
         )}
       </Card>
+      </>}
     </div>
   )
 }

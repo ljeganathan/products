@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CalendarClock, Pause, Play, RefreshCw, Square } from 'lucide-react'
+import { CalendarClock, ChevronDown, ChevronRight, Pause, Play, RefreshCw, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader } from '@/components/ui/card'
 import { Alert, EmptyState, PageHeader, Stat } from '@/components/ui/kit'
 import { useMe } from '@/app/useMe'
+import { Link } from 'react-router-dom'
+import { FilterBar } from '@/components/FilterBar'
+import { NO_FILTER, type Filters } from '@/lib/filters'
 import { fmtDate, fmtMoney } from '@/lib/format'
 import { problemMessage } from '@/lib/importsApi'
 import { getSips, getUpcoming, refreshSips, updateSip, type Sip } from '@/lib/sipApi'
@@ -20,6 +23,8 @@ export function SipPage() {
   const me = useMe()
   const qc = useQueryClient()
   const [showEnded, setShowEnded] = useState(false)
+  const [f, setF] = useState<Filters>(NO_FILTER)
+  const [openSplit, setOpenSplit] = useState<string | null>(null)
   const list = useQuery({ queryKey: ['sips'], queryFn: getSips })
   const upcoming = useQuery({ queryKey: ['sips-upcoming'], queryFn: () => getUpcoming(45) })
   const done = () => { qc.invalidateQueries({ queryKey: ['sips'] }); qc.invalidateQueries({ queryKey: ['sips-upcoming'] }) }
@@ -31,7 +36,18 @@ export function SipPage() {
     if (list.data && list.data.items.length === 0 && me.can_write && !tried.current) { tried.current = true; refresh.mutate() }
   }, [list.data, me.can_write, refresh])
   const t = list.data?.totals
-  const items = (list.data?.items ?? []).filter((i) => showEnded || !['ENDED', 'COMPLETED'].includes(i.state))
+  const matches = (i: Sip) => (!f.member || i.member_id === f.member) && (!f.platform || i.platform_id === f.platform)
+  const items = (list.data?.items ?? []).filter((i) => matches(i) && (showEnded || !['ENDED', 'COMPLETED'].includes(i.state)))
+  // monthly money by where the new units are set to go, for the SIPs that are running and match the filters
+  const live = (list.data?.items ?? []).filter((i) => matches(i) && (i.state === 'ON_TRACK' || i.state === 'MISSED'))
+  const byGoal = new Map<string, { goal_id: string | null; name: string; monthly: number; sips: number; linked: { sip: Sip; monthly: string; percent: string }[] }>()
+  for (const i of live) for (const g of i.goes_to) {
+    const k = g.goal_id ?? 'general'
+    const r = byGoal.get(k) ?? { goal_id: g.goal_id, name: g.name, monthly: 0, sips: 0, linked: [] }
+    r.monthly += Number(g.monthly); r.sips += 1; r.linked.push({ sip: i, monthly: g.monthly, percent: g.percent }); byGoal.set(k, r)
+  }
+  const split = [...byGoal.values()].sort((a, b) => (a.goal_id === null ? 1 : 0) - (b.goal_id === null ? 1 : 0) || b.monthly - a.monthly)
+  const splitTotal = split.reduce((a, r) => a + r.monthly, 0)
   return (
     <div className="space-y-6">
       <PageHeader title="SIP Management" subtitle="Your monthly investments, worked out from the instalments on your statements, and what is due next."
@@ -52,6 +68,45 @@ export function SipPage() {
             {t.by_member.slice(0, 2).map((m) => <Stat key={m.member} label={`${m.member} each month`} value={fmtMoney(m.monthly)} />)}
           </div>
         )}
+        <FilterBar value={f} onChange={setF} />
+        <Card>
+          <CardHeader title="Where your monthly SIPs go" hint="Each SIP's amount split by the goals and buckets its new units are set to go to. Click one to see the SIPs behind it." />
+          {split.length === 0 ? <p className="text-sm text-muted">No running SIPs match these filters.</p> : (
+            <ul className="space-y-2">{split.map((r) => {
+              const k = r.goal_id ?? 'general'
+              const open = openSplit === k
+              return (
+                <li key={k} className="rounded-lg border border-border">
+                  <button type="button" aria-expanded={open} onClick={() => setOpenSplit(open ? null : k)} className="w-full px-3 py-2.5 text-left hover:bg-slate-50">
+                    <div className="mb-1.5 flex items-baseline justify-between gap-3 text-sm">
+                      <span className="flex min-w-0 items-center gap-1.5 font-medium">{open ? <ChevronDown className="size-4 shrink-0 text-muted" /> : <ChevronRight className="size-4 shrink-0 text-muted" />}
+                        <span className="truncate">{r.goal_id ? r.name : <>General <span className="font-normal text-muted">(not assigned to a goal)</span></>}</span>
+                        <span className="ml-1 text-xs font-normal text-muted">{r.sips} SIP{r.sips > 1 ? 's' : ''}</span></span>
+                      <span className="num shrink-0 font-semibold">{fmtMoney(r.monthly.toFixed(2))} <span className="font-normal text-muted">· {splitTotal ? Math.round((r.monthly / splitTotal) * 100) : 0}%</span></span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${r.goal_id ? 'bg-primary' : 'bg-slate-400'}`} style={{ width: `${splitTotal ? (r.monthly / splitTotal) * 100 : 0}%` }} /></div>
+                  </button>
+                  {open && (
+                    <div className="border-t border-border bg-slate-50/60 px-3 py-2">
+                      <ul className="divide-y divide-border">{r.linked.map((l) => (
+                        <li key={l.sip.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                          <span className="min-w-0"><span className="block truncate font-medium" title={l.sip.scheme}>{l.sip.scheme}</span>
+                            <span className="text-xs text-muted">{l.sip.member}{l.sip.platform ? ` · ${l.sip.platform}` : ''} · day {l.sip.day_of_month} · {STATE[l.sip.state].text}{l.sip.next_due ? ` · next ${fmtDate(l.sip.next_due)}` : ''}</span></span>
+                          <span className="num text-right font-medium">{fmtMoney(l.monthly)}<span className="block text-xs font-normal text-muted">{l.percent}% of {fmtMoney(l.sip.amount)}</span></span>
+                        </li>
+                      ))}</ul>
+                      <div className="flex flex-wrap gap-4 pt-1 text-xs">
+                        {r.goal_id ? <Link to="/goals" className="font-semibold text-primary hover:underline">Open this goal</Link> : null}
+                        {me.can_write && <Link to="/goal-allocation" className="font-semibold text-primary hover:underline">Change the split</Link>}
+                      </div>
+                    </div>
+                  )}
+                </li>
+              )
+            })}</ul>
+          )}
+          {split.some((r) => r.goal_id === null) && me.can_write && <p className="mt-3 text-xs text-muted">Some SIP money is not going to any goal. <Link to="/goal-allocation" className="font-semibold text-primary underline">Choose a split</Link> and new units will follow it.</p>}
+        </Card>
         <div className="grid gap-6 lg:grid-cols-3">
           <Card className="lg:col-span-1">
             <CardHeader title="Coming up" hint="Next 45 days. Weekend dates may shift by a day." />
@@ -68,7 +123,7 @@ export function SipPage() {
               <tbody>{items.map((s) => (
                 <tr key={s.id}>
                   <td className="max-w-64"><div className="truncate font-medium" title={s.scheme}>{s.scheme}</div><div className="text-xs text-muted">{s.member} · day {s.day_of_month}{s.origin === 'MANUAL' ? ' · added by you' : s.edited ? ' · edited' : ''}</div>
-                    {s.goes_to.length > 0 && <div className="text-xs text-muted">New units go to {s.goes_to.map((g) => `${g.name} ${g.percent}%`).join(', ')}</div>}</td>
+                    {s.goes_to.length > 0 && <div className="text-xs text-muted">{s.platform ? `${s.platform} · ` : ''}Goes to {s.goes_to.map((g) => `${g.name} ${fmtMoney(g.monthly)} (${g.percent}%)`).join(', ')}</div>}</td>
                   <td className="r num">{fmtMoney(s.amount)}</td>
                   <td><Badge tone={STATE[s.state].tone}>{STATE[s.state].text}</Badge>
                     <div className="mt-0.5 text-xs text-muted">{s.instalments_paid}{s.instalments_total ? ` of ${s.instalments_total}` : ''} paid{s.last_instalment ? ` · last ${fmtDate(s.last_instalment)}` : ''}</div>

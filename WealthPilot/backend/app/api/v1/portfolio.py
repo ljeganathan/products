@@ -84,7 +84,7 @@ def set_platform(
 
 @router.get("/portfolio/transactions")
 def transactions(
-    member_id: str | None = None, holding_id: str | None = None, txn_type: str | None = None,
+    member_id: str | None = None, holding_id: str | None = None, txn_type: str | None = None, platform_id: str | None = None,
     date_from: date | None = None, date_to: date | None = None, include_voided: bool = False,
     limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
     db: Session = Depends(get_db), family: Family = Depends(current_family),
@@ -102,6 +102,7 @@ def transactions(
         (Transaction.member_id, member_id),
         (Transaction.holding_id, holding_id),
         (Transaction.txn_type, txn_type),
+        (Holding.platform_id, platform_id),
     ):
         if val:
             q = q.where(col == val)

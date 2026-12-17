@@ -6,6 +6,7 @@ export interface Goal {
   target: { amount_today: string | null; date: string | null; inflation_mode: string | null; inflation_rate: string | null; planned_monthly_sip?: string | null }
   allocated_value: string; funds: GoalFund[] | null; missing_nav: number; progress_pct: string | null; days_left: number | null; overdue: boolean; has_pending_decision: boolean
   invested: string | null; gain: string | null; gain_pct: string | null; funds_without_cost: number; portfolio_share_pct: string | null
+  xirr_pct: string | null; first_investment: string | null; holder_names: string[]; member_ids: string[]; platform_ids: string[]
   planned_mix: Record<string, string> | null; mix: { asset_class: string; actual_pct: string; planned_pct: string | null; drift_pct: string | null; value: string }[]
   fixed_deposits?: { id: string; bank: string; label: string | null; value_today: string; principal: string; interest_rate: string; maturity_date: string; state: string }[]
   members?: { member_id: string; name: string; role: string }[]

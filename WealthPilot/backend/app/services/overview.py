@@ -6,7 +6,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.domain.projection import money
-from app.services import valuation
+from app.services import analytics, valuation
 from app.services.fd_service import FDService
 
 ZERO = Decimal(0)
@@ -55,6 +55,24 @@ def overview(db: Session, family_id, members: frozenset | None = None) -> dict:
         key=lambda x: -Decimal(x["total"]),
     )  # fmt: skip
 
+    # time-aware yearly figures: XIRR for the funds, principal-weighted effective rate for the deposits
+    mf_xirr = (
+        analytics.returns_summary(db, family_id, "family", None, members=members)["xirr_pct"]
+        if mf["holdings_open"]
+        else None
+    )
+    live_principal = sum((Decimal(i["principal"]) for i in live), ZERO)
+    fd_rate = (
+        str(
+            (
+                sum((Decimal(i["principal"]) * Decimal(i["effective_rate"]) for i in live), ZERO)
+                / live_principal
+                * 100
+            ).quantize(Decimal("0.01"))
+        )
+        if live_principal
+        else None
+    )
     upcoming = sorted(live, key=lambda i: i["maturity_date"])[:5]
     return {
         "as_of": mf["as_of"],
@@ -72,12 +90,14 @@ def overview(db: Session, family_id, members: frozenset | None = None) -> dict:
             "gain": mf["gain"],
             "gain_pct": mf["gain_pct"],
             "holdings": mf["holdings_open"],
+            "xirr_pct": mf_xirr,
         },
         "fixed_deposits": {
             "count": fds["totals"]["count"],
             "principal": fds["totals"]["principal"],
             "value": fds["totals"]["value_today"],
             "interest_so_far": str(money(fd_interest)),
+            "avg_effective_rate_pct": fd_rate,
             "matured_not_closed": fds["totals"]["matured_not_closed"],
             "maturing_90_days": fds["totals"]["maturing_90_days"],
             "next_maturities": [

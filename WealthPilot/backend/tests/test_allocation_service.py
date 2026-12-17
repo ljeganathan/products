@@ -588,3 +588,26 @@ def test_bucket_takes_units_and_reports_planned_against_actual_mix(w):
         and s["target_today"] == "0.00"
         and s["allocated_value"] == "400.00"
     )
+
+
+def test_goal_shows_a_yearly_return_beside_the_absolute_gain(w):
+    from app.models.market import NavHistory
+
+    h = w.holding()
+    t = w.txn(h, date.today().replace(year=date.today().year - 2), "PURCHASE", "100", "10000")
+    t.is_cash_flow, t.net_cash_flow = True, D(-10000)
+    w.run_import([t])
+    w.db.add(NavHistory(scheme_id=h.scheme_id, nav_date=date.today(), nav=D("121")))
+    w.db.commit()
+    edu = w.goal("Edu")["id"]
+    svc(w).move(h.id, "GENERAL", edu, percent="100")
+    g = GoalsService(w.db, w.fam.id).list_goals()[0]
+    # 100 units bought two years ago for 10,000 now worth 12,100: 10% a year
+    assert D(g["xirr_pct"]) == pytest.approx(D("10.00"), abs=D("0.1"))
+    assert g["member_ids"] == [str(w.mem.id)] and g["holder_names"] == ["Tester"]
+    half = w.goal("Half")["id"]
+    svc(w).move(h.id, edu, half, percent="50")
+    by = {x["name"]: x for x in GoalsService(w.db, w.fam.id).list_goals()}
+    assert D(by["Half"]["xirr_pct"]) == pytest.approx(
+        D("10.00"), abs=D("0.1")
+    )  # same fund, same rate

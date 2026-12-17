@@ -113,6 +113,7 @@ class FDService:
             "maturity_value": str(money(matured_value)), "interest_at_maturity": str(money(matured_value - fd.principal)),
             "days_to_maturity": (fd.maturity_date - as_of).days, "state": state, "status": fd.status,
             "closed_on": fd.closed_on.isoformat() if fd.closed_on else None,
+            "source": fd.source, "account_last4": fd.account_last4,
             "closed_amount": str(fd.closed_amount) if fd.closed_amount is not None else None, "notes": fd.notes,
             "_value": now, "_r_eff": r_eff,
         }  # fmt: skip

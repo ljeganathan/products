@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Landmark, Pencil, Plus, XCircle } from 'lucide-react'
+import { FileUp, Landmark, Pencil, Plus, XCircle } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader } from '@/components/ui/card'
@@ -10,6 +11,8 @@ import { getGoals } from '@/lib/goalsApi'
 import { problemMessage } from '@/lib/importsApi'
 import { closeFD, COMPOUNDING, createFD, getFDs, updateFD, type FixedDeposit } from '@/lib/planApi'
 import { getMembers } from '@/lib/portfolioApi'
+import { FilterBar } from '@/components/FilterBar'
+import { NO_FILTER, type Filters } from '@/lib/filters'
 
 const pctToRate = (p: string) => (Number(p) / 100).toFixed(6)
 const rateToPct = (r: string) => String(Number((Number(r) * 100).toFixed(4)))
@@ -80,12 +83,14 @@ function CloseForm({ fd, onDone }: { fd: FixedDeposit; onDone: () => void }) {
 
 export function FixedDeposits() {
   const [showClosed, setShowClosed] = useState(false)
+  const [f, setF] = useState<Filters>(NO_FILTER)
   const [mode, setMode] = useState<null | { kind: 'new' } | { kind: 'edit'; fd: FixedDeposit } | { kind: 'close'; fd: FixedDeposit }>(null)
   const q = useQuery({ queryKey: ['fds', showClosed], queryFn: () => getFDs(showClosed) })
   const t = q.data?.totals
+  const items = (q.data?.items ?? []).filter((fd) => !f.member || fd.member_id === f.member)
   return (
     <div>
-      <PageHeader title="Fixed Deposits" subtitle="Bank FDs you enter by hand. They count towards the goal or bucket you pick, as safe, interest-earning money." action={<Button icon={<Plus className="h-4 w-4" />} onClick={() => setMode({ kind: 'new' })}>Add FD</Button>} />
+      <PageHeader title="Fixed Deposits" subtitle="Bank FDs you enter by hand or import from your bank's file. They count towards the goal or bucket you pick, as safe, interest-earning money." action={<div className="flex gap-2"><Link to="/imports?tab=fd"><Button icon={<FileUp className="h-4 w-4" />}>Import bank file</Button></Link><Button icon={<Plus className="h-4 w-4" />} onClick={() => setMode({ kind: 'new' })}>Add FD</Button></div>} />
       {mode?.kind === 'new' && <FDForm onDone={() => setMode(null)} />}
       {mode?.kind === 'edit' && <FDForm key={mode.fd.id} fd={mode.fd} onDone={() => setMode(null)} />}
       {mode?.kind === 'close' && <CloseForm key={mode.fd.id} fd={mode.fd} onDone={() => setMode(null)} />}
@@ -99,6 +104,7 @@ export function FixedDeposits() {
           <Stat label="Interest earned so far" value={fmtMoney(t.interest_so_far)} tone="ok" />
         </div>
       )}
+      {(q.data?.items.length ?? 0) > 0 && <FilterBar value={f} onChange={setF} platforms={false} />}
       {q.data && q.data.items.length === 0 ? (
         <EmptyState icon={<Landmark className="h-6 w-6" />} title="No fixed deposits yet" action={<Button onClick={() => setMode({ kind: 'new' })}>Add your first FD</Button>}>Add a deposit and choose which goal or bucket it belongs to. It then counts in that goal's value and in its projection.</EmptyState>
       ) : (
@@ -106,9 +112,9 @@ export function FixedDeposits() {
           <table className="w-full text-sm">
             <thead><tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted"><th className="p-3">Deposit</th><th className="p-3 text-right">Deposited</th><th className="p-3 text-right">Rate</th><th className="p-3 text-right">Worth today</th><th className="p-3 text-right">At maturity</th><th className="p-3">Matures</th><th className="p-3">Counts towards</th><th className="p-3" /></tr></thead>
             <tbody>
-              {q.data?.items.map((fd) => (
+              {items.map((fd) => (
                 <tr key={fd.id} className="border-b border-border last:border-0">
-                  <td className="p-3"><div className="font-medium">{fd.label || fd.bank}</div><div className="text-xs text-muted">{fd.label ? `${fd.bank} · ` : ''}{fd.member}</div></td>
+                  <td className="p-3"><div className="font-medium">{fd.label || fd.bank}</div><div className="text-xs text-muted">{fd.label ? `${fd.bank} · ` : ''}{fd.member}{fd.account_last4 ? ` · a/c ••${fd.account_last4}` : ''}{fd.source === 'IMPORT' && <Badge className="ml-1.5 px-1.5 py-0 text-[10.5px]" tone="info">Imported</Badge>}</div></td>
                   <td className="num p-3 text-right">{fmtMoney(fd.principal)}</td>
                   <td className="num p-3 text-right">{rateToPct(fd.interest_rate)}%<div className="text-xs text-muted">{COMPOUNDING[fd.compounding]}</div></td>
                   <td className="num p-3 text-right font-medium">{fmtMoney(fd.value_today)}<div className="text-xs font-normal text-success">+{fmtMoney(fd.interest_so_far)}</div></td>

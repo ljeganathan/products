@@ -90,12 +90,12 @@ class Ledger:
                     self.paired_inside |= {o, i}
         self.scheme_of = {h.id: h.scheme_id for h in holdings}
 
-    def flows(self, as_of: date, level: str) -> tuple[list[Flow], dict]:
+    def flows(self, as_of: date, level: str, holding_id=None) -> tuple[list[Flow], dict]:
         """level 'portfolio': internal switches excluded. level 'scheme': switch legs are real flows."""
         out: list[Flow] = []
         warn = {"external_switch_legs": 0}
         for t in self.txns:
-            if t.txn_date > as_of:
+            if t.txn_date > as_of or (holding_id is not None and t.holding_id != holding_id):
                 continue
             if t.is_cash_flow:
                 out.append((t.txn_date, t.net_cash_flow))
@@ -309,7 +309,8 @@ def holdings_table(db: Session, family_id, members: frozenset | None = None) -> 
         invested = sum((-a for _, a in flows if a < 0), ZERO)
         withdrawn = sum((a for _, a in flows if a > 0), ZERO)
         out.append({
-            "holding_id": str(h.id), "scheme": s.display_name, "member": m.display_name, "open": h.units > 0,
+            "holding_id": str(h.id), "scheme": s.display_name, "member": m.display_name, "member_id": str(m.id),
+            "platform_id": str(h.platform_id) if h.platform_id else None, "open": h.units > 0,
             "invested": _s(invested), "withdrawn": _s(withdrawn), "value": _s(value),
             "gain": _s(value + withdrawn - invested), "gain_pct": _pct((value + withdrawn - invested) / invested) if invested else None,
             "xirr_pct": _pct(x.rate) if x and x.rate is not None else None, "xirr_reason": None if x and x.rate is not None else (x.reason if x else "MISSING_NAV"),

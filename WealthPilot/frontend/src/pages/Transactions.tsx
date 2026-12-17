@@ -7,29 +7,26 @@ import { Card } from '@/components/ui/card'
 import { EmptyState, PageHeader } from '@/components/ui/kit'
 import { fmtDate, fmtMoney, fmtUnits } from '@/lib/format'
 import { TXN_TYPES } from '@/lib/importsApi'
-import { getMembers, getTxns } from '@/lib/portfolioApi'
+import { FilterBar } from '@/components/FilterBar'
+import { NO_FILTER, type Filters } from '@/lib/filters'
+import { getTxns } from '@/lib/portfolioApi'
 
 const OUT = ['PURCHASE', 'SIP_PURCHASE', 'SWITCH_IN', 'STP_IN']
 const toneOf = (t: string) => (OUT.includes(t) ? 'info' : t === 'REDEMPTION' || t === 'SWITCH_OUT' || t === 'SWP' ? 'warn' : 'neutral') as 'info' | 'warn' | 'neutral'
 
 export function Transactions() {
   const [offset, setOffset] = useState(0)
-  const [member, setMember] = useState('')
+  const [f, setF] = useState<Filters>(NO_FILTER)
   const [type, setType] = useState('')
-  const members = useQuery({ queryKey: ['members'], queryFn: getMembers })
-  const q = useQuery({ queryKey: ['txns', offset, member, type], queryFn: () => getTxns(offset, member, type) })
+  const q = useQuery({ queryKey: ['txns', offset, f, type], queryFn: () => getTxns(offset, f.member, type, f.platform) })
   const empty = q.data && q.data.total === 0
   return (
     <div>
       <PageHeader title="Transactions" subtitle="Every purchase, SIP, redemption and switch in your ledger, across all family members." />
-      <div className="mb-4 flex flex-wrap gap-3">
-        <select className="field max-w-52" value={member} onChange={(e) => { setMember(e.target.value); setOffset(0) }}>
-          <option value="">All members</option>{members.data?.map((m) => <option key={m.id} value={m.id}>{m.display_name}</option>)}
-        </select>
-        <select className="field max-w-52" value={type} onChange={(e) => { setType(e.target.value); setOffset(0) }}>
+      <FilterBar value={f} onChange={(v) => { setF(v); setOffset(0) }} extra={
+        <select aria-label="Type" className="field max-w-52" value={type} onChange={(e) => { setType(e.target.value); setOffset(0) }}>
           <option value="">All types</option>{TXN_TYPES.map((t) => <option key={t} value={t}>{t.replace('_', ' ').toLowerCase()}</option>)}
-        </select>
-      </div>
+        </select>} />
       <Card className="overflow-x-auto p-0">
         {empty ? <EmptyState icon={<Receipt className="size-6" />} title="No transactions yet">Import a CAS statement under Data Imports to see them here.</EmptyState> : (
           <table className="tbl">

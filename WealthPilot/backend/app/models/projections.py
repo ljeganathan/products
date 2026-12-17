@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -48,6 +49,11 @@ class FixedDeposit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("maturity_amount IS NULL OR maturity_amount >= principal", name="maturity_not_below_principal"),
         Index("ix_fixed_deposits_member_id", "member_id"),
         Index("ix_fixed_deposits_goal_id", "goal_id"),
+        CheckConstraint("source IN ('MANUAL','IMPORT')", name="source_valid"),
+        Index(
+            "uq_fixed_deposits_import_key", "family_id", "import_key", unique=True,
+            postgresql_where=text("import_key IS NOT NULL"),
+        ),
     )  # fmt: skip
     family_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -73,6 +79,11 @@ class FixedDeposit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     closed_on: Mapped[date | None] = mapped_column(Date)
     closed_amount: Mapped[Decimal | None] = mapped_column(MONEY)
     notes: Mapped[str | None] = mapped_column(Text)
+    # Bank-file import. The account number itself is never stored: only its last 4 digits (to recognise
+    # the deposit on screen) and a keyed hash (to recognise the same deposit in the next file).
+    source: Mapped[str] = mapped_column(String(8), server_default="MANUAL", nullable=False)
+    account_last4: Mapped[str | None] = mapped_column(String(4))
+    import_key: Mapped[str | None] = mapped_column(String(64))
 
 
 class GoalProjection(UUIDPrimaryKeyMixin, Base):

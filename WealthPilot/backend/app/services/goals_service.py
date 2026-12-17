@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import ServiceError
+from app.domain.finance.returns import xirr
 from app.models.foundation import AuditLog, FamilyMember
 from app.models.goals import (
     AllocationPending,
@@ -19,7 +20,7 @@ from app.models.goals import (
     InvestmentGoal,
 )
 from app.models.ledger import Holding, MutualFundScheme
-from app.services import valuation
+from app.services import analytics, valuation
 from app.services.fd_service import FDService
 
 Q2 = Decimal("0.01")
@@ -341,6 +342,17 @@ class GoalsService:
                             "drift_pct": str(actual - (want or 0)) if planned and value else None,
                             "value": str(by_class.get(cls, Decimal(0)).quantize(Q2))})  # fmt: skip
         has_cost = bool(invested)
+        # Yearly return (XIRR): each fund's dated cash flows, scaled by this bucket's current share of the holding
+        # (an approximation: the share is as it is today, not as it was when units were set aside), plus deposits.
+        gflows: list = []
+        for h, _s, _m, u in alloc:
+            if h.units:
+                frac = u / h.units
+                gflows += [(d, a * frac) for d, a in ctx["flows"].get(h.id, [])]
+        for fd in fds:
+            gflows.append((date.fromisoformat(fd["start_date"]), -Decimal(fd["principal"])))
+        gx = xirr(gflows + [(date.today(), value)]) if gflows and not missing and value else None
+        first_flow = min((d for d, a in gflows if a < 0), default=None)
         total = ctx["portfolio_value"]
         today = date.today()
         tgt = target.target_amount_today if target else None
@@ -363,6 +375,11 @@ class GoalsService:
             "gain": str((value_with_cost - invested).quantize(Q2)) if has_cost else None,
             "gain_pct": str(((value_with_cost - invested) / invested * 100).quantize(Decimal("0.01"))) if has_cost else None,
             "funds_without_cost": without_cost,
+            "xirr_pct": str((gx.rate * 100).quantize(Decimal("0.01"))) if gx and gx.rate is not None else None,
+            "first_investment": first_flow.isoformat() if first_flow else None,
+            "holder_names": sorted({m.display_name for _, _, m, _ in alloc} | {ctx["member_names"].get(fd["member_id"], "") for fd in fds} - {""}),
+            "member_ids": sorted({str(m.id) for _, _, m, _ in alloc} | {fd["member_id"] for fd in fds}),
+            "platform_ids": sorted({str(h.platform_id) for h, _, _, _ in alloc if h.platform_id}),
             "portfolio_share_pct": str((value / total * 100).quantize(Decimal("0.01"))) if total else None,
             "planned_mix": g.planned_mix, "mix": mix,
             "progress_pct": str((value / tgt * 100).quantize(Decimal("0.01"))) if tgt else None,
@@ -385,7 +402,22 @@ class GoalsService:
         }
         held = valuation.holdings_valuation(self.db, self.family_id)
         fd_service = FDService(self.db, self.family_id)
+        alloc_holdings = {h.id: h for rows in holdings_alloc.values() for h, _, _, _ in rows}
+        flows: dict = {}
+        if alloc_holdings:
+            led = analytics.Ledger(self.db, list(alloc_holdings.values()))
+            for hid in alloc_holdings:
+                flows[hid], _ = led.flows(date.today(), "scheme", hid)
         ctx = {
+            "member_names": {
+                str(i): n
+                for i, n in self.db.execute(
+                    select(FamilyMember.id, FamilyMember.display_name).where(
+                        FamilyMember.family_id == self.family_id
+                    )
+                )
+            },
+            "flows": flows,
             "fds": fd_service.active_by_goal(goal_ids),
             "navs": navs,
             "pending": pending,
